@@ -16,7 +16,7 @@ Open http://127.0.0.1:8765/ (add `?debug=1` for the `window.dbg` hooks). This se
 npm ci && npm run build
 ```
 
-`build.mjs` bundles and minifies everything into `dist/` (three.js and the Draco decoder included, no CDN). `.github/workflows/pages.yml` runs that build and publishes `dist/` to GitHub Pages; it is manual-only until the site goes live.
+`build.mjs` bundles and minifies everything into `dist/` (three.js and the Draco decoder included, no CDN). `.github/workflows/pages.yml` runs that build and publishes `dist/` to GitHub Pages; it runs on every push to `main`.
 
 ## Files
 
