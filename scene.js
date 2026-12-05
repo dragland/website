@@ -744,6 +744,7 @@ let radioTex;
 
 // --- the Seiko, on San Francisco time ---
 let watchTex;
+setTimeout(() => { redraw(watchTex); setInterval(() => redraw(watchTex), 60000); }, 60000 - Date.now() % 60000);   // on the minute
 let sfAt = -1, sfDate;   // time-zone formatting is slow; once a second is plenty
 const sfNow = () => { const s = Date.now() / 1000 | 0; if (s !== sfAt) { sfAt = s; sfDate = new Date(new Date().toLocaleString('en-US', { timeZone:'America/Los_Angeles' })); } return new Date(sfDate); };
 {
@@ -1117,7 +1118,13 @@ function purr(on) {
 }
 
 const soundEl = document.getElementById('sound');
-const soundLabel = () => { soundEl.textContent = L().sound; soundEl.classList.toggle('off', !soundOn); };
+const SPEAKER = '<path d="M3 9h4l5-4v14l-5-4H3z"/>';
+const soundLabel = () => {
+  soundEl.innerHTML = `<svg viewBox="2 3 20 18" aria-hidden="true">${SPEAKER}${soundOn
+    ? '<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+    : '<path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}</svg>`;
+  soundEl.setAttribute('aria-label', L().sound); soundEl.title = L().sound;
+};
 soundEl.onclick = e => { e.preventDefault(); soundOn = !soundOn; localStorage.setItem('sound', soundOn ? 'on' : 'off'); soundLabel(); purr(cat.purring); };
 const firstTouch = () => { purr(cat.purring); removeEventListener('pointerdown', firstTouch); removeEventListener('keydown', firstTouch); };
 addEventListener('pointerdown', firstTouch); addEventListener('keydown', firstTouch);
@@ -1313,7 +1320,8 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeViewer(); });
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(9, 9), now0 = () => performance.now();
 ray.params.Line.threshold = .002; ray.params.Points.threshold = .002;          // default is a whole metre: Mui's whiskers would catch every press
 let pointerType = 'mouse', down = null;
-let lastPointer = -1e9;
+const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(), ORB_AT = new THREE.Vector2(), ORB_OFF = new THREE.Vector3();
+let lastPointer = -1e9, lastPick = 0; const lastView = new THREE.Matrix4();
 function pick(x, y) { ray.setFromCamera(new THREE.Vector2(x, y), camera); for (const h of ray.intersectObjects(props.map(p => p.group), true)) { const p = h.object.userData.prop; if (p) return p; } return null; }
 const ndc = e => [e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1];
 canvas.addEventListener('pointerdown', e => { pointerType = e.pointerType; canvas.setPointerCapture(e.pointerId); down = { x:e.clientX, y:e.clientY, lx:e.clientX, ly:e.clientY, moved:0, dy:look.dy, dp:look.dp, pet:!focused && pick(...ndc(e)) === cat }; askTilt(); });
@@ -1376,8 +1384,8 @@ function frame() {
     const ty = THREE.MathUtils.clamp(look.ty + look.dy, -LIM.yaw, LIM.yaw), tp = THREE.MathUtils.clamp(look.tp - look.dp, -LIM.down, LIM.up);
     const k = 1 - Math.pow(.002, dt); look.yaw += (ty - look.yaw) * k; look.pitch += (tp - look.pitch) * k;
     dir.subVectors(AIM, EYE).normalize();
-    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), look.yaw);
-    const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize(); dir.applyAxisAngle(right, look.pitch);
+    dir.applyAxisAngle(UP, look.yaw);
+    const right = RIGHT.crossVectors(dir, UP).normalize(); dir.applyAxisAngle(right, look.pitch);
     camera.position.copy(EYE).add(v.set(look.yaw * -.04, look.pitch * .03, 0));
     camera.lookAt(v.copy(camera.position).add(dir));
     camState.pos.copy(camera.position);
@@ -1389,7 +1397,8 @@ function frame() {
   updateBalloons(dt);
 
   // hover
-  if (!focused && pointerType === 'mouse') { const p = pick(mouse.x, mouse.y); if (p !== hover && !(hover && hover.el && hover.el.matches(':hover'))) hover = p; }
+  const viewMoved = !camera.matrixWorld.equals(lastView); lastView.copy(camera.matrixWorld);
+  if (!focused && pointerType === 'mouse' && (lastPointer > lastPick || viewMoved)) { lastPick = now; const p = pick(mouse.x, mouse.y); if (p !== hover && !(hover && hover.el && hover.el.matches(':hover'))) hover = p; }
   canvas.style.cursor = down?.pet ? 'grabbing' : hover === cat ? 'grab' : hover && opens(hover) ? 'pointer' : 'default';
   if (hover !== lastHover) { lastHover = hover; const line = hover && !focused && hoverLine(hover); if (line) say(line, 0); else unsay(); }
   props.forEach(p => {
@@ -1422,13 +1431,13 @@ function frame() {
     const plane = orb.userData.plane; plane.quaternion.copy(camera.quaternion);
     v.copy(orb.position).project(camera);
     const live = !coarse && performance.now() - lastPointer < 4000;        // your cursor if it's moving, else you
-    const target = new THREE.Vector2(THREE.MathUtils.clamp(((live ? mouse.x : 0) - v.x) * 1.6, -1, 1), THREE.MathUtils.clamp(((live ? mouse.y : 0) - v.y) * 1.6, -1, 1));
+    const target = ORB_AT.set(THREE.MathUtils.clamp(((live ? mouse.x : 0) - v.x) * 1.6, -1, 1), THREE.MathUtils.clamp(((live ? mouse.y : 0) - v.y) * 1.6, -1, 1));
     const dist = camera.position.distanceTo(orb.position), px = glitch.side / dist / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * renderer.domElement.height / 2;
     const hot = !!(hover && hover.id === 'glitch');
     if (hot && !orb.userData.hot) glitch.beep(soundOn && actx && actx.state === 'running' ? actx : null, actx?.destination);
     orb.userData.hot = hot;
     const m = glitch.step(dt, { target, hovered:hot, pxPerItem:px });
-    plane.position.set(0, 0, 0).add(new THREE.Vector3(m.x, m.y, 0).applyQuaternion(camera.quaternion));
+    plane.position.copy(ORB_OFF.set(m.x, m.y, 0).applyQuaternion(camera.quaternion));
     plane.scale.setScalar(m.k); plane.rotateZ(m.rot);
     orb.userData.light.color.setRGB(glitch.U.primary.value.x, glitch.U.primary.value.y, glitch.U.primary.value.z);
   }
@@ -1452,9 +1461,8 @@ function frame() {
     if (cat.pet > .005 || Math.abs(cat.wake - was) > .001) shadowDirty = 2;
   }
 
-  if (now - lastSlow > 120) { lastSlow = now; redraw(radioTex); }
+  { const k = (now / 1000 % 2.6) / 2.6; if ((k < .2 || k > .8) && now - lastSlow > 50) { lastSlow = now; redraw(radioTex); } }   // repaint the radio only while a word fades
   shodanFlicker(t);
-  if (watchTex.userData.m !== new Date().getMinutes()) { watchTex.userData.m = new Date().getMinutes(); redraw(watchTex); }
 
   // tags + scan
   if (scanStart === null && now > 700) { scanStart = now; scanEl.style.opacity = 1; }
