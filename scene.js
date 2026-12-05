@@ -1227,7 +1227,7 @@ const opens = p => p.kind !== 'personal' && p.kind !== 'cat';   // these open a 
 const hintEl = document.getElementById('hint'); const hideHint = () => hintEl.style.opacity = 0; setTimeout(hideHint, 9000);
 
 function activate(p) {
-  hideHint();
+  select('object', p.id); hideHint();
   if (p.id === 'cat') return petTap();
   if (p.kind === 'resume') {
     if (!cat.moved && !cat.move) { cat.moved = true; wake(); say(L().catUp, 2600); hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3);
@@ -1262,7 +1262,7 @@ function catMove(now) {
   if (t >= 2.1) { P.torso.position.y = 0; P.torso.rotation.x = 0; P.torso.scale.set(1, 1, 1); P.legs.forEach(l => l.visible = false); cat.group.position.y = cat.home.pos.y; cat.move = null; m.done?.(); }
 }
 function wake() { cat.awake = true; clearTimeout(cat.nap); cat.nap = setTimeout(() => cat.awake = false, 7000); }
-function petTap() { window.gtag?.('event', 'pet_cat'); cat.twitch = 1; cat.pet = Math.min(1, cat.pet + .7); cat.lastPet = now0() + 1400; if (!cat.purring) { cat.purring = true; purr(true); } say(L().catPet, 2600); }
+function petTap() { track('pet_cat'); cat.twitch = 1; cat.pet = Math.min(1, cat.pet + .7); cat.lastPet = now0() + 1400; if (!cat.purring) { cat.purring = true; purr(true); } say(L().catPet, 2600); }
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -1292,7 +1292,7 @@ function placeFocus(snap) {
   return f;
 }
 function showProject(id) {
-  window.gtag?.('event', 'open_project', { project:id });
+  select('project', id);
   const p = byId(id); holoShow(id); current = id; const l = L(), x = p[lang];
   vTitle.innerHTML = `<b>${pname(p)}</b>${x.tag ? `<span> — ${x.tag}</span>` : ''}`;
   const out = p.live || p.pdf || p.src;
@@ -1348,7 +1348,8 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeViewer(); });
 // ================= input: mouse looks, touch drags, the phone tilts =================
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(9, 9), now0 = () => performance.now();
 ray.params.Line.threshold = .002; ray.params.Points.threshold = .002;          // default is a whole metre: Mui's whiskers would catch every press
-let pointerType = 'mouse', down = null;
+let pointerType = 'mouse', down = null, looked = false;
+const lookedAround = () => { if (!looked) { looked = true; track('look_around'); } };
 const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(), ORB_AT = new THREE.Vector2(), ORB_OFF = new THREE.Vector3();
 let lastPointer = -1e9, lastPick = 0; const lastView = new THREE.Matrix4();
 function pick(x, y) { ray.setFromCamera(new THREE.Vector2(x, y), camera); for (const h of ray.intersectObjects(props.map(p => p.group), true)) { const p = h.object.userData.prop; if (p) return p; } return null; }
@@ -1363,12 +1364,13 @@ addEventListener('pointermove', e => {
     if (down.pet) {                                                                                     // stroking Mui, not turning your head
       const mx = e.clientX - down.lx, my = e.clientY - down.ly; down.lx = e.clientX; down.ly = e.clientY;
       if (down.moved > 6 && Math.hypot(mx, my) > .5) {
+        if (!down.stroked) { down.stroked = true; track('pet_cat'); }
         const r = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), f = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
         const w = r.multiplyScalar(mx).addScaledVector(f, -my).normalize().applyQuaternion(cat.group.quaternion.clone().invert());
         cat.petDir.lerp(w, .3).normalize(); cat.pet = Math.min(1, cat.pet + Math.hypot(mx, my) * .02); cat.lastPet = now0();
         if (!cat.purring) { cat.purring = true; purr(true); say(L().catPet, 2600); hideHint(); }
       }
-    } else { look.dy = down.dy + dx / innerWidth * 2.4; look.dp = down.dp + dyy / innerHeight * 1.4; }
+    } else { if (down.moved > 8) lookedAround(); look.dy = down.dy + dx / innerWidth * 2.4; look.dp = down.dp + dyy / innerHeight * 1.4; }
   }
   if (e.pointerType === 'mouse') { look.ty = -mouse.x * .07; look.tp = mouse.y * .05; }      // gentle sway; drag or scroll to really look around
 });
@@ -1378,7 +1380,7 @@ addEventListener('pointerup', e => {
   if (focused || moved > 8 || e.target !== canvas) return;
   const p = pick(...ndc(e)); if (p) activate(p);
 });
-addEventListener('wheel', e => { if (focused || e.target !== canvas) return; look.dp += e.deltaY * .0009; look.dy -= e.deltaX * .0009; hideHint(); }, { passive:true });
+addEventListener('wheel', e => { if (focused || e.target !== canvas) return; look.dp += e.deltaY * .0009; look.dy -= e.deltaX * .0009; hideHint(); lookedAround(); }, { passive:true });
 let tilt = null, tilt0 = null;
 function askTilt() { if (tilt !== null) return; tilt = false; const D = window.DeviceOrientationEvent; if (D && D.requestPermission) D.requestPermission().then(r => { if (r === 'granted') tilt = true; }).catch(() => {}); else tilt = true; }
 addEventListener('deviceorientation', e => {
