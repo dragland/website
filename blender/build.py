@@ -467,9 +467,9 @@ def build_miata():
     parts = [body, cab, lamps]
     for ax in (FA, RA):
         for sz in (-1, 1):
-            t = cyl('miata_tyre', TR, .205, (ax, TR, sz * TRK), axis='z', seg=48, bevel=.05, bseg=3)
+            t = cyl('miata_tyre', TR, .205, (ax, TR, sz * TRK), axis='z', seg=32, bevel=.05, bseg=3)
             paint(t, lambda p, n: srgb('#121212'))
-            bm = bmesh.new(); R = [.0, .03, .06, .09, .12, .15, .18, .2, .215]; S = 80
+            bm = bmesh.new(); R = [.0, .03, .06, .09, .12, .15, .18, .2, .215]; S = 48
             rings = [[bm.verts.new(T(ax + r * math.cos(k / S * 6.2832), TR + r * math.sin(k / S * 6.2832), sz * (TRK + .112 - .028 * (r / .215) ** 2))) for k in range(S)] for r in R]
             for A, B in zip(rings, rings[1:]):
                 for k in range(S): bm.faces.new((A[k], A[(k + 1) % S], B[(k + 1) % S], B[k]) if sz > 0 else (B[k], B[(k + 1) % S], A[(k + 1) % S], A[k]))
@@ -485,7 +485,7 @@ def build_miata():
         bpy.ops.object.select_all(action='DESELECT')
         for o in group: o.select_set(True)
         bpy.context.view_layer.objects.active = group[0]; bpy.ops.object.join(); j = bpy.context.active_object; finish(j, name)
-    finish(body, 'miata_body', 30000); finish(cab, 'miata_cabin'); finish(lamps, 'miata_lamps')
+    finish(body, 'miata_body', 14000); finish(cab, 'miata_cabin'); finish(lamps, 'miata_lamps')
     for poly in cab.data.polygons: poly.use_smooth = False
 
 # ------------------------------------------------------------------ hard props
@@ -729,7 +729,7 @@ def build_heart():
     zmin = min(v.co.z for v in h.data.vertices)
     for v in h.data.vertices: v.co.z -= zmin
     paint(h, lambda p, n: (1, 1, 1)); bake_ao([h], strength=.8)
-    finish(h, 'heart_body', faces=40000)
+    finish(h, 'heart_body', faces=18000)
 
 YAW, ROLL, BEND = float(os.environ.get('BYAW', -8.8)), float(os.environ.get('BROLL', 4)), float(os.environ.get('BBEND', 9))
 def straighten(me, yaw=YAW, roll=ROLL, bend=BEND):
@@ -771,7 +771,7 @@ def build_bust():
     paint(o, lambda p, n: (1, 1, 1)); paint(plinth, lambda p, n: (1, 1, 1))
     bake_ao([o, plinth], strength=.75)
     bpy.data.objects.remove(plate)
-    finish(o, 'bust_head', faces=24000); finish(plinth, 'bust_plinth')
+    finish(o, 'bust_head', faces=14000); finish(plinth, 'bust_plinth')
 
 BUILD = {'cat':build_cat2, 'crane':build_crane, 'radio':build_radio, 'glass':build_glass, 'bottle':build_bottle, 'plant':build_plant, 'seiko':build_seiko, 'miata':build_miata, 'bust':build_bust, 'heart':build_heart}
 for k, fn in BUILD.items():

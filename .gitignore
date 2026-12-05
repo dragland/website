@@ -18,3 +18,5 @@ node_modules/
 *.blend1
 *.blend
 /tmp/
+node_modules/
+dist/

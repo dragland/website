@@ -7,16 +7,21 @@ import { glitchOrb } from './glitchorb.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
+// every download starts now, in parallel; each part of the scene awaits only its own
+const gltf = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(typeof DRACO_PATH === 'string' ? DRACO_PATH : 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'));
+const model = f => gltf.loadAsync(f).then(g => g.scene).catch(e => { console.warn(f, e); return new THREE.Group(); });
+const image = f => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = f; });
+const texture = f => new THREE.TextureLoader().loadAsync(f);
+const ASSET = { props:model('props.glb'), rover:model('rover.glb'), shodan:image('shodan.webp'), ssi:image('ssi_logo.png'), seal:image('stanford_seal.webp'),
+  resume:texture('resume_desk.webp'), fur:texture('cat_albedo.webp'), furNormal:texture('cat_normal.webp') };
+
 // modelled props, built in Blender by blender/build.py
-const GLB = await new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'))
-  .loadAsync('props.glb').then(g => g.scene).catch(e => { console.warn('props.glb', e); return new THREE.Group(); });
+const GLB = await ASSET.props;
 const glb = name => GLB.getObjectByName(name);
 function fromGLB(prefix, mats, group = new THREE.Group()) {
   GLB.updateMatrixWorld(true);
@@ -61,8 +66,6 @@ const HOLO_C = new THREE.Color(HOLO_HEX);
 const CJK = '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei"';
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type:THREE.HalfFloatType, samples:coarse ? 0 : 2 }));
 composer.addPass(new RenderPass(scene, camera));
-const ao = (coarse || Q.get('ao') !== '1') ? null : new GTAOPass(scene, camera, 1, 1);
-if (ao) { ao.blendIntensity = .85; ao.updateGtaoMaterial({ radius:.18, distanceExponent:1.4, thickness:1, scale:1 }); composer.addPass(ao); }
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .35, .35, 1.25); if (Q.get('bloom') !== '0') composer.addPass(bloom);
 // what you can use lights up on hover, the way games mark it; the outline re-renders the scene, so it only runs while something is hovered
 const auraHot = new OutlinePass(new THREE.Vector2(1, 1), scene, camera);
@@ -97,16 +100,29 @@ function pill(w, h, x = 0, y = 0, seg = 48) {
   return new THREE.Shape(pts);
 }
 const asHole = s => new THREE.Path(s.getPoints().slice().reverse());
-const noisy = (x, w, h, amt) => { const d = x.getImageData(0, 0, w, h); for (let i = 0; i < d.data.length; i += 4) { const n = (Math.random() - .5) * amt; d.data[i] += n; d.data[i+1] += n; d.data[i+2] += n; } x.putImageData(d, 0, 0); };
+// fine grain on painted textures, composited on the GPU from two pre-made noise tiles (reading pixels back was a third of load time on phones):
+// add one tile, invert, add the other, invert back: x + a − b, the same spread as the per-pixel noise it replaces
+const grainTile = () => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), d = x.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() * 255; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); return c; };
+const GRAIN = [grainTile(), grainTile()];
+const noisy = (x, w, h, amt) => {
+  x.save(); const k = Math.min(1, amt * .7071 / 255), pat = GRAIN.map(c => x.createPattern(c, 'repeat'));
+  const add = p => { x.globalCompositeOperation = 'lighter'; x.globalAlpha = k; x.fillStyle = p; x.fillRect(0, 0, w, h); x.globalAlpha = 1; };
+  const invert = () => { x.globalCompositeOperation = 'difference'; x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); };
+  add(pat[0]); invert(); add(pat[1]); invert(); x.restore();
+};
 
 // surface relief without polygons: paint a height field, derive a normal map from it
 function surface(w, h, paint, { strength = 2, rough = null, repeat = [1, 1] } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); paint(x, w, h);
-  const src = x.getImageData(0, 0, w, h).data, out = new ImageData(w, h);
-  const H = (i, j) => src[(((j + h) % h) * w + ((i + w) % w)) * 4] / 255;
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const dx = (H(i - 1, j) - H(i + 1, j)) * strength, dy = (H(i, j - 1) - H(i, j + 1)) * strength, l = Math.hypot(dx, dy, 1), o = (j * w + i) * 4;
-    out.data[o] = (dx / l * .5 + .5) * 255; out.data[o + 1] = (-dy / l * .5 + .5) * 255; out.data[o + 2] = (1 / l * .5 + .5) * 255; out.data[o + 3] = 255;
+  const src = x.getImageData(0, 0, w, h).data, out = new ImageData(w, h), o8 = out.data, s = strength / 255;
+  for (let j = 0; j < h; j++) {
+    const row = j * w, up = ((j + h - 1) % h) * w, dn = ((j + 1) % h) * w;
+    for (let i = 0; i < w; i++) {
+      const l = i ? i - 1 : w - 1, r = i < w - 1 ? i + 1 : 0, o = (row + i) * 4;
+      const dx = (src[(row + l) * 4] - src[(row + r) * 4]) * s, dy = (src[(up + i) * 4] - src[(dn + i) * 4]) * s, n = 127.5 / Math.sqrt(dx * dx + dy * dy + 1);
+      o8[o] = dx * n + 127.5; o8[o + 1] = 127.5 - dy * n; o8[o + 2] = n + 127.5; o8[o + 3] = 255;
+    }
   }
   const nc = document.createElement('canvas'); nc.width = w; nc.height = h; nc.getContext('2d').putImageData(out, 0, 0);
   const mk = cv => { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); t.anisotropy = 8; return t; };
@@ -162,7 +178,9 @@ const panelSurf = rep => surface(512, 512, (x, w, h) => {
 }, { strength:3, repeat:rep, rough:(x, w, h) => smudges(x, w, h, 120, 60, 90) });
 const brushed = surface(512, 512, (x, w, h) => { x.fillStyle = '#808080'; x.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { const v = 100 + Math.random() * 60; x.fillStyle = `rgba(${v},${v},${v},.5)`; x.fillRect(0, Math.random() * h, w, Math.random() * 1.5); } },
   { strength:.6, repeat:[2, 2], rough:(x, w, h) => { smudges(x, w, h, 80, 40, 70); for (let i = 0; i < 500; i++) { const v = 60 + Math.random() * 70; x.fillStyle = `rgba(${v},${v},${v},.35)`; x.fillRect(0, Math.random() * h, w, 1); } } });
-const P1 = panelSurf([1 / 1.15, 1 / .62]), P2 = panelSurf([6.5, 4]);
+const retile = (t, r) => { const c = t.clone(); c.repeat.set(...r); return c; };   // same painted canvas, another tiling: paint once
+const retileSurf = (S, r) => ({ normal:retile(S.normal, r), rough:S.rough && retile(S.rough, r) });
+const P1 = panelSurf([1 / 1.15, 1 / .62]), P2 = retileSurf(P1, [6.5, 4]);
 // Citadel executive deck, made sleek: dark walnut raised panels in brass-pinned frames
 const panelShape = (x, w, h, tone) => {            // tone(level) -> fill; heights: seam 0, frame .6, field .35 rising to a raised centre .62
   x.fillStyle = tone(.6); x.fillRect(0, 0, w, h);
@@ -183,10 +201,10 @@ function decoTex(rx, ry) {
 }
 const decoSurf = rep => surface(512, 768, (x, w, h) => panelShape(x, w, h, l => { const v = l * 255 | 0; return `rgb(${v},${v},${v})`; }),
   { strength:3, repeat:rep, rough:(x, w, h) => smudges(x, w, h, 80, 50, 40) });
-const D1 = decoSurf([1 / .5, 1 / .8]), D2 = decoSurf([12, 5]);
+const D1 = decoSurf([1 / .5, 1 / .8]), D2 = retileSurf(D1, [12, 5]), deco = decoTex(1 / .5, 1 / .8);
 const M = {
-  panel: new THREE.MeshPhysicalMaterial({ map:decoTex(1 / .5, 1 / .8), normalMap:D1.normal, roughnessMap:D1.rough, roughness:.8, metalness:0, clearcoat:.6, clearcoatRoughness:.22, envMapIntensity:.7 }),
-  shellPanel: new THREE.MeshPhysicalMaterial({ map:decoTex(12, 5), normalMap:D2.normal, roughnessMap:D2.rough, roughness:.8, metalness:0, clearcoat:.6, clearcoatRoughness:.22, envMapIntensity:.7, side:THREE.DoubleSide }),
+  panel: new THREE.MeshPhysicalMaterial({ map:deco, normalMap:D1.normal, roughnessMap:D1.rough, roughness:.8, metalness:0, clearcoat:.6, clearcoatRoughness:.22, envMapIntensity:.7 }),
+  shellPanel: new THREE.MeshPhysicalMaterial({ map:retile(deco, [12, 5]), normalMap:D2.normal, roughnessMap:D2.rough, roughness:.8, metalness:0, clearcoat:.6, clearcoatRoughness:.22, envMapIntensity:.7, side:THREE.DoubleSide }),
   brass: new THREE.MeshStandardMaterial({ color:'#c39a52', roughness:.28, metalness:1 }),
   alu:   new THREE.MeshStandardMaterial({ color:'#7c8088', roughness:.75, roughnessMap:brushed.rough, normalMap:brushed.normal, normalScale:new THREE.Vector2(.4, .4), metalness:1 }),          // space-grey aluminium
   ti:    new THREE.MeshStandardMaterial({ color:'#5d6067', roughness:.42, metalness:1 }),
@@ -617,7 +635,7 @@ let shodanFlicker = () => {};
   // SHODAN's face from the System Shock remake (© Nightdive Studios, credited on the screen and in its card), its LED grid filtered out, glowing on the panel
   const mono = `ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace, ${CJK}`, log = [];
   const G = a => `rgba(90,255,120,${a})`;
-  const face = await new Promise(res => { const im = new Image(); im.onload = () => res(im); im.src = 'shodan.webp'; });
+  const face = await ASSET.shodan;
   const bloom = document.createElement('canvas'); bloom.width = bloom.height = 512;
   { const b = bloom.getContext('2d'); b.filter = 'blur(10px)'; b.drawImage(face, 0, 0, 512, 512); }
   const tex = canvasTex(1024, 1024, (x, w, h) => {
@@ -800,7 +818,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
 
 // --- a recovered payload from the Stanford Student Space Initiative's balloons team ---
 {
-  const logo = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = 'ssi_logo.png'; });
+  const logo = await ASSET.ssi;
   const ink = document.createElement('canvas'); ink.width = ink.height = 384; { const x = ink.getContext('2d'); x.drawImage(logo, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#8c1515'; x.fillRect(0, 0, 384, 384); }
   const sticker = canvasTex(768, 512, (x, w, h) => {
     x.fillStyle = '#f6f3ec'; x.fillRect(0, 0, w, h); noisy(x, w, h, 5);
@@ -828,7 +846,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
 
 // --- the Stanford seal I sand-cast in brass in ME203, on a little walnut stand ---
 {
-  const img = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = 'stanford_seal_h.png'; });
+  const img = await ASSET.seal;
   const N = 1024, relief = surface(N, N, x => x.drawImage(img, 0, 0, N, N), { strength:5 });
   const face = canvasTex(N, N, (x, w, h) => {               // polished high spots, darkened recesses: how a cast plaque ages
     x.fillStyle = '#6a4a1e'; x.fillRect(0, 0, w, h); x.globalCompositeOperation = 'lighter'; x.globalAlpha = 1; x.drawImage(img, 0, 0, w, h);
@@ -872,8 +890,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
 
 // --- Curiosity in miniature (NASA/JPL-Caltech model), for the JPL Mars VR work ---
 {
-  const rover = await new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'))
-    .loadAsync('rover.glb').then(r => r.scene).catch(e => { console.warn('rover.glb', e); return new THREE.Group(); });
+  const rover = await ASSET.rover;
   rover.scale.setScalar(.036); rover.traverse(m => { if (m.isMesh) { m.castShadow = true; if (m.material) m.material.envMapIntensity = .6; } });
   const g = new THREE.Group(); g.add(rover);
   g.position.set(-.5, DESK_Y, -.31); g.rotation.y = .6;
@@ -994,15 +1011,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
 
 // --- the resume ---
 {
-  const tex = await new THREE.TextureLoader().loadAsync('resume.webp'); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-  if (0) canvasTex(600, 848, (x, w, h) => {
-    x.fillStyle = '#1a1a1a'; x.font = '700 40px Georgia, serif'; x.fillText('Davy Ragland', 60, 100);
-    x.fillStyle = '#888'; x.font = '18px ui-monospace, monospace'; x.fillText('davy.computer · github.com/dragland', 60, 132);
-    const sect = (t, y) => { x.fillStyle = '#a0412d'; x.font = '700 20px ui-monospace, monospace'; x.fillText(t, 60, y); x.fillRect(60, y + 10, w - 120, 2); };
-    const lines = (y, n) => { x.fillStyle = '#b9b5ae'; for (let i = 0; i < n; i++) x.fillRect(60, y + i * 22, (w - 120) * (.6 + .4 * ((i * 37) % 10) / 10), 8); };
-    sect('EXPERIENCE', 200); x.fillStyle = '#222'; x.font = '600 20px Georgia, serif'; x.fillText('WindBorne Systems', 60, 250); lines(268, 9);
-    x.fillText('Bloomberg', 60, 500); lines(518, 4); sect('EDUCATION', 640); x.fillStyle = '#222'; x.fillText('Stanford University', 60, 690); lines(708, 3);
-  });
+  const tex = await ASSET.resume; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   const g = new THREE.Group();
   const paper = new THREE.Mesh(new THREE.BoxGeometry(.21, .0008, .297), [M.paper, M.paper, new THREE.MeshStandardMaterial({ map:tex, roughness:.95 }), M.paper, M.paper, M.paper]);
   paper.position.y = .0005; g.add(paper);
@@ -1015,8 +1024,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
 const cat = await (async () => {
   const g = new THREE.Group();
   // the coat is baked in Blender: tabby colours times combed fur strands, plus the strands' relief as a normal map
-  const tl = new THREE.TextureLoader();
-  const [furMap, furNrm] = await Promise.all(['cat_albedo.webp', 'cat_normal.webp'].map(f => tl.loadAsync(f)));
+  const [furMap, furNrm] = await Promise.all([ASSET.fur, ASSET.furNormal]);
   furMap.colorSpace = THREE.SRGBColorSpace; [furMap, furNrm].forEach(t => { t.flipY = false; t.anisotropy = 8; });
   const furVC = new THREE.MeshPhysicalMaterial({ map:furMap, normalMap:furNrm, normalScale:new THREE.Vector2(1, 1), roughness:.82,
     sheen:1, sheenColor:new THREE.Color('#ffe2c2'), sheenRoughness:.38, envMapIntensity:.45, specularIntensity:.2 });
@@ -1429,9 +1437,9 @@ function frame() {
     if (!p.el) return;
     const wp = p.group.getWorldPosition(v); wp.y += p.anchorY; if (p.tagX) wp.x += p.tagX; if (p.tagZ) wp.z += p.tagZ; wp.project(camera);
     const x = (wp.x + 1) / 2 * innerWidth, y = (1 - wp.y) / 2 * innerHeight;
-    p.el.style.left = x + 'px'; p.el.style.top = (y - 10) + 'px';
     const off = wp.z > 1 || x < 30 || x > innerWidth - 30 || y < 70 || y > innerHeight - 20;
-    p.el.style.visibility = off ? 'hidden' : 'visible';
+    if (off !== p.elOff) { p.elOff = off; p.el.style.visibility = off ? 'hidden' : 'visible'; }
+    if (!off) { const at = `translate(${x.toFixed(1)}px,${(y - 10).toFixed(1)}px) translate(-50%,-100%)`; if (at !== p.elAt) { p.elAt = at; p.el.style.transform = at; } }   // compositor-only moves, and only when they moved
     if (!focused && scanY > y && !p.el.classList.contains('on')) { p.el.classList.add('on'); typeTag(p); }
   });
 
@@ -1441,5 +1449,8 @@ function frame() {
   composer.render();
   requestAnimationFrame(frame);
 }
+// compile every shader and upload every texture now, including what sits behind you, so the first look around doesn't hitch
+scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) renderer.initTexture(v); });
+renderer.compile(scene, camera);
 requestAnimationFrame(frame);
 if (Q.has('debug')) window.dbg = { renderer, composer, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
