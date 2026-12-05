@@ -18,10 +18,16 @@ const model = f => gltf.loadAsync(f).then(g => g.scene).catch(e => { console.war
 const image = f => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = f; });
 const texture = f => new THREE.TextureLoader().loadAsync(f);
 const ASSET = { props:model('props.glb'), rover:model('rover.glb'), shodan:image('shodan.webp'), ssi:image('ssi_logo.png'), seal:image('stanford_seal.webp'),
-  resume:texture('resume_desk.webp'), fur:texture('cat_albedo.webp'), furNormal:texture('cat_normal.webp') };
+  resume:texture('resume_desk.webp'), fur:texture(matchMedia('(pointer: coarse)').matches ? 'cat_albedo_1k.webp' : 'cat_albedo.webp'), furNormal:texture('cat_normal.webp') };
+
+// the loading bar in index.html: each stage moves it, and the pause lets the browser paint it between chunks of work
+const boot = document.getElementById('boot');
+const loaded = p => { boot.style.setProperty('--p', p); return new Promise(r => setTimeout(r)); };
+await loaded(.15);
 
 // modelled props, built in Blender by blender/build.py
 const GLB = await ASSET.props;
+await loaded(.35);
 const glb = name => GLB.getObjectByName(name);
 function fromGLB(prefix, mats, group = new THREE.Group()) {
   GLB.updateMatrixWorld(true);
@@ -78,11 +84,13 @@ output.material.fragmentShader = output.material.fragmentShader
 composer.addPass(output);
 
 // ================= helpers =================
-function canvasTex(w, h, draw, srgb = true) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); draw(x, w, h);
-  const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.userData = { c, x, draw }; return t;
+// phones paint the big room surfaces at half resolution: a quarter of the pixels to draw and upload, the difference is invisible at phone size
+const ROOM = coarse ? .5 : 1;
+function canvasTex(w, h, draw, srgb = true, scale = 1) {
+  const c = document.createElement('canvas'); c.width = w * scale; c.height = h * scale; const x = c.getContext('2d'); x.scale(scale, scale); draw(x, w, h);
+  const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.userData = { c, x, draw, w, h }; return t;
 }
-function redraw(t) { const { c, x, draw } = t.userData; x.clearRect(0, 0, c.width, c.height); draw(x, c.width, c.height); t.needsUpdate = true; }
+function redraw(t) { const { x, draw, w, h } = t.userData; x.clearRect(0, 0, w, h); draw(x, w, h); t.needsUpdate = true; }
 const shadowAll = (o, cast = true) => o.traverse(m => { if (m.isMesh) { m.castShadow = cast; m.receiveShadow = true; } });
 function roundedRect(w, h, r, x = 0, y = 0) {
   const s = new THREE.Shape();
@@ -113,8 +121,9 @@ const noisy = (x, w, h, amt) => {
 };
 
 // surface relief without polygons: paint a height field, derive a normal map from it
-function surface(w, h, paint, { strength = 2, rough = null, repeat = [1, 1] } = {}) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); paint(x, w, h);
+function surface(w0, h0, paint, { strength = 2, rough = null, repeat = [1, 1], scale = ROOM } = {}) {
+  const w = w0 * scale, h = h0 * scale; strength *= scale;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.scale(scale, scale); paint(x, w0, h0);
   const src = x.getImageData(0, 0, w, h).data, out = new ImageData(w, h), o8 = out.data, s = strength / 255;
   for (let j = 0; j < h; j++) {
     const row = j * w, up = ((j + h - 1) % h) * w, dn = ((j + 1) % h) * w;
@@ -127,7 +136,7 @@ function surface(w, h, paint, { strength = 2, rough = null, repeat = [1, 1] } = 
   const nc = document.createElement('canvas'); nc.width = w; nc.height = h; nc.getContext('2d').putImageData(out, 0, 0);
   const mk = cv => { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); t.anisotropy = 8; return t; };
   const res = { normal:mk(nc) };
-  if (rough) { const rc = document.createElement('canvas'); rc.width = w; rc.height = h; rough(rc.getContext('2d'), w, h); res.rough = mk(rc); }
+  if (rough) { const rc = document.createElement('canvas'); rc.width = w; rc.height = h; const rx = rc.getContext('2d'); rx.scale(scale, scale); rough(rx, w0, h0); res.rough = mk(rc); }
   return res;
 }
 const smudges = (x, w, h, base, n, amp) => { x.fillStyle = `rgb(${base},${base},${base})`; x.fillRect(0, 0, w, h);
@@ -168,7 +177,7 @@ function woodTex() {
       x.beginPath(); for (let X = 0; X <= w; X += 16) x.lineTo(X, y + Math.sin(X / 140 + wob) * 6 + Math.sin(X / 31 + wob * 2) * 1.4); x.stroke();
     }
     noisy(x, w, h, 6);
-  });
+  }, true, ROOM);
 }
 const panelSurf = rep => surface(512, 512, (x, w, h) => {
   x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
@@ -196,7 +205,7 @@ function decoTex(rx, ry) {
       x.strokeStyle = Math.random() < .5 ? `rgba(0,0,0,${a})` : `rgba(255,200,150,${a})`; x.lineWidth = .5 + Math.random() * 2;
       x.beginPath(); for (let Y = 0; Y <= h; Y += 16) x.lineTo(X + Math.sin(Y / 90 + wob) * 5, Y); x.stroke(); }
     x.globalCompositeOperation = 'source-over'; noisy(x, w, h, 4);
-  });
+  }, true, ROOM);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); return t;
 }
 const decoSurf = rep => surface(512, 768, (x, w, h) => panelShape(x, w, h, l => { const v = l * 255 | 0; return `rgb(${v},${v},${v})`; }),
@@ -233,6 +242,7 @@ const M = {
   paper: new THREE.MeshStandardMaterial({ color:'#e9e5dc', roughness:.9 }),
 };
 
+await loaded(.42);
 // ================= the cabin =================
 const HW = .76, SPRING = 1.3, VAULT = 1.0;   // the desk runs wall to wall
 function profile(u) {
@@ -300,6 +310,7 @@ const marble = canvasTex(256, 1024, (x, w, h) => {
 });
 const M_marble = new THREE.MeshPhysicalMaterial({ map:marble, roughness:.18, clearcoat:1, clearcoatRoughness:.08, envMapIntensity:1 });
 
+await loaded(.5);
 // ================= space =================
 {
   // stars plus a faint galactic band
@@ -501,6 +512,7 @@ const DESK_Y = .75;
   const under = new THREE.Mesh(new THREE.BoxGeometry(1.3, .004, .004), M.warm); under.position.set(0, DESK_Y - .06, .04); scene.add(under);
 }
 
+await loaded(.6);
 // ================= props =================
 const props = [];
 function addProp(p) { p.base = p.group.position.clone(); p.lift = 0; p.group.traverse(m => m.userData.prop = p); props.push(p); scene.add(p.group); return p; }
@@ -625,6 +637,7 @@ function holoShow(id) {
 }
 
 let shodanFlicker = () => {};
+await loaded(.68);
 // --- SHODAN: WindBorne's AI teammate, named for System Shock's AI; her face on a green screen set into the wall, as on the Citadel executive deck (homage, © Nightdive Studios) ---
 {
   const S = .56;                                                                     // a plain square screen, set flush into the wall
@@ -722,7 +735,8 @@ let radioTex;
 
 // --- the Seiko, on San Francisco time ---
 let watchTex;
-const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'America/Los_Angeles' }));
+let sfAt = -1, sfDate;   // time-zone formatting is slow; once a second is plenty
+const sfNow = () => { const s = Date.now() / 1000 | 0; if (s !== sfAt) { sfAt = s; sfDate = new Date(new Date().toLocaleString('en-US', { timeZone:'America/Los_Angeles' })); } return new Date(sfDate); };
 {
   watchTex = canvasTex(256, 320, (x, w, h) => {
     const g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#c0141e'); g.addColorStop(1, '#6d070c'); x.fillStyle = g; x.fillRect(0, 0, w, h);
@@ -738,6 +752,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
   addProp({ id:'seiko', group:g, kind:'personal', caption:() => L().seiko(sfNow().toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US', { hour:'numeric', minute:'2-digit' })), anchorY:.03 });
 }
 
+await loaded(.76);
 // --- the Miata: a 1:32 Soul Red ND RF, modelled in Blender from the real car's dimensions ---
 {
   const g = fromGLB('miata', {
@@ -888,6 +903,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
   mount.traverse(m => m.userData.prop = props.at(-1));
 }
 
+await loaded(.84);
 // --- Curiosity in miniature (NASA/JPL-Caltech model), for the JPL Mars VR work ---
 {
   const rover = await ASSET.rover;
@@ -1019,6 +1035,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
   addProp({ id:'resume', group:g, kind:'resume', tagKey:'tagResume', anchorY:.02, tagX:.05, tagZ:.1, noLift:true });
 }
 
+await loaded(.9);
 // --- Mui, loafing on the resume like in his birthday-candle photo: head up, eyes shut, paws tucked, tail along his side ---
 // modelled and textured in Blender (blender/build.py)
 const cat = await (async () => {
@@ -1100,6 +1117,7 @@ soundLabel(); addEventListener('langchange', soundLabel);
 
 props.forEach(p => { if (!['windborne', 'glitch', 'projector', 'cat', 'shodan'].includes(p.id)) shadowAll(p.group); });
 
+await loaded(.95);
 // ================= camera: you're in the chair =================
 let focused = false, fly = null, portrait = false;
 const EYE = new THREE.Vector3(), AIM = new THREE.Vector3();
@@ -1449,8 +1467,10 @@ function frame() {
   composer.render();
   requestAnimationFrame(frame);
 }
+await loaded(1);
 // compile every shader and upload every texture now, including what sits behind you, so the first look around doesn't hitch
 scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) renderer.initTexture(v); });
 renderer.compile(scene, camera);
 requestAnimationFrame(frame);
+requestAnimationFrame(() => requestAnimationFrame(() => boot.classList.add('done')));   // lift the veil once the room has drawn
 if (Q.has('debug')) window.dbg = { renderer, composer, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
