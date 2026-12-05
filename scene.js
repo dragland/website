@@ -544,7 +544,7 @@ const holoTex = canvasTex(1024, 628, (x, w, h) => {
     x.fillStyle = 'rgba(255,255,255,.3)'; x.fillRect(60, 104, w - 120, 2);
     lines.forEach((ln, i) => {
       const big = i === 0, shown = ln.slice(0, Math.max(0, n)); n -= ln.length;
-      x.font = big ? `500 64px ${mono}` : `36px ${sans}`; x.fillStyle = big ? '#fff' : 'rgba(255,255,255,.82)';
+      x.font = big ? `500 64px ${mono}` : ln.startsWith('>') ? `400 40px ${mono}` : `36px ${sans}`;   // prompt lines stay terminal x.fillStyle = big ? '#fff' : 'rgba(255,255,255,.82)';
       y = big ? 200 : 290 + (i - 1) * 54; x.fillText(shown, 60, y);
       if (shown.length < ln.length || (i === lines.length - 1 && n >= 0)) {
         if (shown.length < ln.length || holoState.caret) { const cx = 60 + x.measureText(shown).width + 6; x.fillStyle = '#fff'; x.fillRect(cx, y - (big ? 50 : 30), big ? 30 : 16, big ? 58 : 36); }
@@ -554,7 +554,15 @@ const holoTex = canvasTex(1024, 628, (x, w, h) => {
   } else {
     x.font = `500 32px ${mono}`; x.fillStyle = 'rgba(255,255,255,.55)'; x.fillText(L().tagProjects, 60, 120);
     x.font = `600 128px ${sans}`; x.fillStyle = '#fff'; x.fillText(pname(p), 54, 260);
-    x.font = `40px ${sans}`; x.fillStyle = 'rgba(255,255,255,.8)'; x.fillText(p[lang].tag, 60, 340);
+    x.fillStyle = 'rgba(255,255,255,.8)';                      // the tagline shrinks to fit, then wraps onto a second line
+    const tag = p[lang].tag || '', room = w - 120; let size = 40; x.font = `${size}px ${sans}`;
+    while (x.measureText(tag).width > room && size > 30) x.font = `${size -= 2}px ${sans}`;
+    if (x.measureText(tag).width <= room) x.fillText(tag, 60, 340);
+    else {
+      const words = /\s/.test(tag) ? tag.split(/(?<=\s)/) : [...tag]; let line = '', y = 330;
+      for (const wd of words) { if (line && x.measureText(line + wd).width > room) { x.fillText(line.trimEnd(), 60, y); line = ''; y += size * 1.25; } line += wd; }
+      x.fillText(line.trimEnd(), 60, y);
+    }
   }
 });
 const holoU = { tint:{ value:HOLO_C }, map:{ value:holoTex }, time:{ value:0 }, flick:{ value:0 }, glow:{ value:.55 }, fade:{ value:1 } };
@@ -800,7 +808,7 @@ previewRoom(); await loaded(.76);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(.8, .82, .86), vein * .55) * (.95 + .05 * cloud); }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + .12 * stoneGrain, .3, .9);');
   };
-  const plaque = canvasTex(512, 128, (x, w, h) => { x.fillStyle = '#d9b56a'; x.fillRect(0, 0, w, h); noisy(x, w, h, 8); x.fillStyle = '#2a1c08'; x.textAlign = 'center'; x.font = '700 64px Georgia, serif'; x.fillText('D · RAGLAND', w / 2, 86); });
+  const plaque = canvasTex(512, 128, (x, w, h) => { x.fillStyle = '#d9b56a'; x.fillRect(0, 0, w, h); noisy(x, w, h, 8); x.fillStyle = '#2a1c08'; x.textAlign = 'center'; x.font = '700 64px Georgia, serif'; x.fillText('Davy', w / 2, 86); });
   const g = fromGLB('bust', { head:carrara, plinth:M_marble });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(.05, .0125), new THREE.MeshStandardMaterial({ map:plaque, metalness:.6, roughness:.35, emissive:'#ffffff', emissiveMap:plaque, emissiveIntensity:.12 }));
   plate.position.set(0, .025, .0437); g.add(plate);
@@ -816,10 +824,10 @@ previewRoom(); await loaded(.76);
     for (let i = 0; i < 260; i++) { x.strokeStyle = `rgba(255,240,200,${Math.random() * .06})`; x.beginPath(); const y = Math.random() * h; x.moveTo(0, y); x.lineTo(w, y + Math.random() * 4 - 2); x.stroke(); }   // brushed
     x.fillStyle = '#2a1c0a'; for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) { const dx = c - 4, dy = r - 4; if (dx * dx + dy * dy > 18) continue; x.beginPath(); x.arc(160 + dx * 26, 250 + dy * 26, 8, 0, 7); x.fill(); }  // speaker grille
     x.fillStyle = '#120d05'; x.fillRect(330, 120, 600, 160); x.fillStyle = '#ffb347'; x.shadowColor = '#ff9a2a'; x.shadowBlur = 18;
-    x.font = '600 92px ui-monospace, "JetBrains Mono", monospace'; x.fillText('COMMS', 370, 232); x.beginPath(); x.arc(880, 160, 12, 0, 7); x.fill(); x.shadowBlur = 0;
+    x.font = '600 92px ui-monospace, "JetBrains Mono", monospace'; x.fillText('contact', 370, 232); x.beginPath(); x.arc(880, 160, 12, 0, 7); x.fill(); x.shadowBlur = 0;
     x.fillStyle = '#3a2a12'; x.font = '600 30px ui-monospace, monospace';
-    ['MAIL', 'GITHUB', 'X', 'INSTA', 'BOXD'].forEach((t, i) => { const cx = 380 + i * 115; x.strokeStyle = '#5a4220'; x.lineWidth = 4; x.beginPath(); x.arc(cx, 390, 30, 0, 7); x.stroke(); x.textAlign = 'center'; x.fillText(t, cx, 470); });
-    x.textAlign = 'left'; x.font = '500 26px ui-monospace, monospace'; x.fillText('CITADEL STATION', 60, 560);
+    ['mail', 'github', 'x', 'insta', 'boxd'].forEach((t, i) => { const cx = 380 + i * 115; x.strokeStyle = '#5a4220'; x.lineWidth = 4; x.beginPath(); x.arc(cx, 390, 30, 0, 7); x.stroke(); x.textAlign = 'center'; x.fillText(t, cx, 470); });
+    x.textAlign = 'left'; x.font = '500 26px ui-monospace, monospace'; x.fillText('citadel station', 60, 560);
     for (const [a, b] of [[30, 30], [w - 30, 30], [30, h - 30], [w - 30, h - 30]]) { x.fillStyle = '#6a4e22'; x.beginPath(); x.arc(a, b, 11, 0, 7); x.fill(); }
   });
   // a low raised console, its brass face sloped up toward you, with real buttons under the printed labels
@@ -833,7 +841,7 @@ previewRoom(); await loaded(.76);
   const lcd = new THREE.Mesh(new THREE.PlaneGeometry((W - .012) * 600 / 1024, FL * 160 / 600), new THREE.MeshBasicMaterial({ color:'#ffb347', transparent:true, opacity:.22, blending:THREE.AdditiveBlending, depthWrite:false }));
   lcd.position.set((W - .012) * (630 / 1024 - .5), FL * (.5 - 200 / 600), .0006); front.add(lcd);
   const key = new THREE.MeshStandardMaterial({ color:'#2a2016', metalness:.5, roughness:.4 });
-  ['MAIL', 'GITHUB', 'X', 'INSTA', 'BOXD'].forEach((t, k) => {
+  ['mail', 'github', 'x', 'insta', 'boxd'].forEach((t, k) => {
     const b = new THREE.Mesh(new THREE.CylinderGeometry(.0068, .0074, .004, 24), key); b.rotation.x = Math.PI / 2;
     b.position.set((W - .012) * ((380 + k * 115) / 1024 - .5), FL * (.5 - 390 / 600), .002); b.castShadow = true; front.add(b);
   });
@@ -852,7 +860,7 @@ previewRoom(); await loaded(.76);
     x.font = '600 30px Inter, "DejaVu Sans", sans-serif'; x.fillStyle = '#8c1515'; x.fillText('BALLOONS', 290, 222);
     x.fillStyle = '#1b1b1b'; x.fillRect(34, 318, w - 68, 4);
     x.font = '800 54px Inter, "DejaVu Sans", sans-serif'; x.fillText('IF FOUND, PLEASE CONTACT', 34, 392);
-    x.font = '500 34px ui-monospace, monospace'; x.fillText('ssi.stanford.edu · harmless science payload', 34, 452);
+    x.font = '500 34px ui-monospace, monospace'; x.fillText('ssi.stanford.edu · safe science experiment', 34, 452);
   });
   const g = new THREE.Group(), W = .11, H = .075, D = .085;
   const foam = new THREE.MeshStandardMaterial({ color:'#e9e6dc', roughness:.95 });
@@ -1164,7 +1172,7 @@ addEventListener('resize', resize); resize();
 
 // ================= tags, captions, the log =================
 const tagLayer = document.getElementById('tags');
-const tagText = p => { const pr = !p.tagKey && byId(p.id); return pr ? pname(pr).toUpperCase() : p.tagKey ? L()[p.tagKey] : p.tag.split(' · ')[0]; };
+const tagText = p => { const pr = !p.tagKey && byId(p.id); return pr ? pname(pr) : p.tagKey ? L()[p.tagKey] : p.tag.split(' · ')[0]; };
 function typeTag(p) {                                             // the label types itself in, a letter at a time
   const el = p.el, full = tagText(p); clearInterval(el.typer); let i = 0; el.textContent = ''; el.classList.add('typing');
   el.typer = setInterval(() => { el.textContent = full.slice(0, ++i); if (i >= full.length) { clearInterval(el.typer); setTimeout(() => el.classList.remove('typing'), 600); } }, 34);
@@ -1191,7 +1199,7 @@ const hoverLine = p => {                                         // what a prop 
   if (cap) return cap;
   if (p.id === 'cat') return L().catHover;
   const pr = byId(p.id) || (p.kind === 'projector' && holoState.id && byId(holoState.id));
-  if (pr) return pr[lang].tag ? `${pname(pr)}: ${pr[lang].tag}.` : pname(pr);
+  if (pr) return pr[lang].tag ? `${pname(pr)} · ${pr[lang].tag}` : pname(pr);
   if (p.kind === 'projector') return L().tagProjects;
   return null;
 };
@@ -1490,4 +1498,4 @@ scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v o
 renderer.compile(scene, camera);
 requestAnimationFrame(frame);
 requestAnimationFrame(() => requestAnimationFrame(() => boot.classList.add('done')));   // lift the veil once the room has drawn
-if (Q.has('debug')) window.dbg = { renderer, composer, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
+if (Q.has('debug')) window.dbg = { renderer, composer, holoShow, holoTex, holoState, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
