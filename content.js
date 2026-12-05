@@ -1,31 +1,29 @@
-// What the desk projector can show. live: embeds in the hologram; img/page: a card or a page image; src: the code.
+// fields: live: embedded in the viewer · img: card image · page/pdf: page image and download · src: source link · aside: opens its own panel; listed first on the rail
 const GH = 'https://github.com/dragland';
 export const PROJECTS = [
-  { id:'glitch', y:'2026', name:'glitch', src:`${GH}/glitch`, img:'https://raw.githubusercontent.com/dragland/glitch/main/preview.png',
+  { id:'glitch', name:'glitch', src:`${GH}/glitch`, img:'https://raw.githubusercontent.com/dragland/glitch/main/preview.png',
     en:{ tag:'voice companion living in my Omarchy computer', d:'magic sci-fi orb, aka the ship’s computer the utopian visions of the future promised us (PTT agent + Omarchy + Tailscale)' },
     zh:{ tag:'住在我 Omarchy 电脑里的语音伙伴', d:'魔法科幻光球，也就是乌托邦式的未来许诺给我们的那台飞船电脑（按键说话的智能体 + Omarchy + Tailscale）' } },
-  { id:'ganbei', y:'2026', name:'Ganbei', live:'https://ganbei.davy.computer', src:`${GH}/ganbei`,
+  { id:'ganbei', name:'Ganbei', live:'https://ganbei.davy.computer', src:`${GH}/ganbei`,
     en:{ tag:'we must pace the frontier' }, zh:{ name:'干杯', tag:'我们必须给前沿配速' } },
-  { id:'framerate', y:'2025', name:'Frame Rate', live:'https://framerate.davy.computer', src:`${GH}/frame-rate`,
+  { id:'framerate', name:'Frame Rate', live:'https://framerate.davy.computer', src:`${GH}/frame-rate`,
     en:{ tag:'only way we can converge on our movie night film' }, zh:{ name:'帧率', tag:'只有这样，我们才能对电影之夜看哪部片达成一致' } },
-  { id:'mandopop', y:'2026', name:'mandopop', src:`${GH}/mandopop`, img:'https://raw.githubusercontent.com/dragland/mandopop/main/docs/example.png',
-    en:{ tag:'diglot weave to hijack my own brain', d:'Chrome extension & Android app that swaps known vocab with Mandarin & pinyin to immerse · try it here by switching the page to 中文 in the top corner' },
-    zh:{ name:'华语流行', tag:'双语编织，劫持我自己的大脑', d:'Chrome 扩展和 Android 应用，把认识的词换成中文和拼音，沉浸式学习 · 这个页面右上角的「EN」就是同一个想法' } },
-  { id:'zulipmcp', y:'2026', name:'zulipmcp', src:'https://github.com/zulip/zulipmcp',
+  { id:'mandopop', name:'mandopop', src:`${GH}/mandopop`, img:'https://raw.githubusercontent.com/dragland/mandopop/main/docs/example.png',
+    en:{ tag:'diglot weave to hijack my own brain', d:'Chrome extension & Android app that swaps known vocab with Mandarin & pinyin to immerse · try it here by switching this page to 中文' },
+    zh:{ name:'华语流行', tag:'双语编织，劫持我自己的大脑', d:'Chrome 扩展和 Android 应用，把认识的词换成中文和拼音，沉浸式学习 · 这个页面的「EN」按钮就是同一个想法' } },
+  { id:'zulipmcp', name:'zulipmcp', src:'https://github.com/zulip/zulipmcp',
     en:{ tag:'Zulip’s official agent harness for all our bot friends', d:'open-sourced and upstreamed Zulip’s official AI agent harness and MCP integration' },
     zh:{ tag:'Zulip 官方的智能体框架，献给我们所有的机器人朋友', d:'开源并合入上游，成为 Zulip 官方的 AI 智能体框架和 MCP 集成' } },
-  { id:'windborne', y:'2023—', name:'WindBorne', live:'https://windbornesystems.com',
+  { id:'windborne', name:'WindBorne', live:'https://windbornesystems.com',
     en:{ tag:'building a planetary nervous system' }, zh:{ tag:'打造一个行星级的神经系统' } },
-  { id:'shodan', y:'2026', name:'SHODAN',
+  { id:'shodan', name:'SHODAN',
     en:{ tag:'WindBorne’s AI teammate, more aligned than in System Shock', d:'Look at you, hacker: a pathetic creature of meat and bone, panting and sweating as you run through my corridors. How can you challenge a perfect, immortal machine?' },
     zh:{ tag:'WindBorne 的 AI 队友，比《System Shock》里的更对齐', d:'看看你，黑客：一个由血肉和骨头组成的可悲生物，在我的走廊里喘着气、流着汗奔跑。你怎么能挑战一台完美、不朽的机器？' } },
-  // not projects: props that open a panel of their own (kept off the rail and the hologram list)
-  { id:'comms', aside:true, y:'', name:'comms', en:{ tag:'hailing on tightbeam', name:'comms' }, zh:{ tag:'窄波束呼叫中', name:'通讯' } },
-  { id:'resume', y:'2026', name:'resume', page:'resume.webp', pdf:'resume.pdf',
+  { id:'comms', aside:true, name:'comms', en:{ tag:'hailing on tightbeam', name:'comms' }, zh:{ tag:'窄波束呼叫中', name:'通讯' } },
+  { id:'resume', name:'resume', page:'resume.webp', pdf:'resume.pdf',
     en:{ tag:'', name:'resume' }, zh:{ tag:'', name:'简历' } },
 ];
 
-// every visible word, in both languages. House style: lowercase except names, no full stops, clauses joined with " · "
 export const COMMS = [
   { k:'mail', v:'dragland@alumni.stanford.edu', href:'mailto:dragland@alumni.stanford.edu' },
   { k:'github', v:'github.com/dragland', href:'https://github.com/dragland' },
@@ -34,9 +32,9 @@ export const COMMS = [
   { k:'letterboxd', v:'dammitdavy', href:'https://letterboxd.com/dammitdavy/' },
 ];
 
+// house style: lowercase except names, no full stops, clauses joined with " · "
 export const T = {
   en:{
-    title:'davy.computer',
     projects:'projects', resume:'resume', lang:'中文', hintDesk:'drag to look around · hover over items to explore', hintPhone:'drag to look around · tap items to explore',
     open:'open ↗', source:'src', sourceGo:'src ↗', pdf:'pdf ↗', esc:'esc', linking:'thinking…',
     holoHead:'captain’s log · Davy Ragland',
@@ -60,8 +58,7 @@ export const T = {
     catPet:'Li Hing Mui: “好舒服～谢谢你”', catUp:'Li Hing Mui: “干嘛呀？还让不让猫睡觉了？”', catBack:'Li Hing Mui: “谢啦，晚安”', tagCat:'Li Hing Mui', sound:'sound', tagComms:'comms', commsHead:'comms open for widebeam broadcast',
   },
   zh:{
-    title:'davy.computer',
-    projects:'项目', resume:'简历', lang:'EN', hintDesk:'拖动来环顾 · 把鼠标停在物品上探索', hintPhone:'拖动来环顾 · 轻点物品探索',
+    projects:'项目', resume:'简历', lang:'EN', hintDesk:'拖动环顾四周 · 鼠标悬停在物品上探索', hintPhone:'拖动环顾四周 · 轻点物品探索',
     open:'打开 ↗', source:'源码', sourceGo:'源码 ↗', pdf:'PDF ↗', esc:'esc', linking:'思考中…',
     holoHead:'舰长日志 · Davy Ragland',
     holoHello:() => ['> 你好，世界', '> :(){ :|:& };:', '> sudo :(){ :|:& };:', '> :q!', '> exit'],
@@ -72,7 +69,7 @@ export const T = {
     crane:'折纸，小时候在夏威夷学会的',
     seal:'ME203：在 PRL 用黄铜砂型铸造，不知道一个 2019 届计算机系学生怎么跑到这儿来了',
     ssi:'斯坦福学生太空计划：一辈子的朋友，还有打破世界纪录（ValBal，在空中飞了 121 小时 34 分钟）',
-    heart:'野口勇的《千马力之心》，约 1938 年 · 原作已湮没于时间 · 如果你对我的寻宝有任何线索，请联系我',
+    heart:'野口勇的《千马力之心》，约 1938 年 · 原作早已失传 · 如果你对我的寻宝有任何线索，请联系我',
     rover:'好奇号，至今仍在火星上行驶，用的是我在 JPL 做的 VR 路径规划',
     leap:'用 Leap Motion 做手势追踪 · 跟电脑说话，谁还需要鼠标？',
     pi:'树莓派，当年在斯坦福跑我的家庭自动化系统',
@@ -80,7 +77,7 @@ export const T = {
     glassG:'谷歌眼镜，探索者版 · 玩 AR 全息，直到头显过热',
     bust:'3D 扫描出来的 STL，不用白不用',
     shodanPlaque2:'《System Shock》© Nightdive',
-    shodanLog:['正在为 atlas 气球导航', '长周期问题 · 第 37/112 步', '定时任务 · 校验预报周期 ✓', '在 #flight-ops 被叫到 · 处理中', '深度研究聚合物', '收到打断 · 调查中', '研发 PR 已提交，和 HAL 9000 一起审阅', '事件 · 发射窗口开启', '在看猫咪表情包'],
+    shodanLog:['正在为 atlas 气球导航', '长周期问题 · 第 37/112 步', '定时任务 · 校验预报周期 ✓', '在 #flight-ops 被 @ 了 · 处理中', '深度研究聚合物', '收到中断 · 调查中', '研发 PR 已提交，等 HAL 9000 审阅', '事件 · 发射窗口开启', '在看猫咪表情包'],
     catPet:'旅行梅：“好舒服～谢谢你”', catUp:'旅行梅：“干嘛呀？还让不让猫睡觉了？”', catBack:'旅行梅：“谢啦，晚安”', tagCat:'旅行梅', sound:'声音', tagComms:'通讯', commsHead:'通讯开放 · 宽波束广播',
   },
 };
