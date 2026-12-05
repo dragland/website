@@ -8,7 +8,7 @@ export const PROJECTS = [
     en:{ tag:'we must pace the frontier' }, zh:{ name:'干杯', tag:'我们必须给前沿配速' } },
   { id:'framerate', y:'2025', name:'Frame Rate', live:'https://framerate.davy.computer', src:`${GH}/frame-rate`,
     en:{ tag:'only way we can converge on our movie night film' }, zh:{ name:'帧率', tag:'只有这样，我们才能对电影之夜看哪部片达成一致' } },
-  { id:'mandopop', y:'2026', name:'Mandopop', src:`${GH}/mandopop`, img:'https://raw.githubusercontent.com/dragland/mandopop/main/docs/example.png',
+  { id:'mandopop', y:'2026', name:'mandopop', src:`${GH}/mandopop`, img:'https://raw.githubusercontent.com/dragland/mandopop/main/docs/example.png',
     en:{ tag:'diglot weave to hijack my own brain', d:'Chrome extension & Android app that swaps known vocab with Mandarin & pinyin to immerse · try it here by switching the page to 中文 in the top corner' },
     zh:{ name:'华语流行', tag:'双语编织，劫持我自己的大脑', d:'Chrome 扩展和 Android 应用，把认识的词换成中文和拼音，沉浸式学习 · 这个页面右上角的「EN」就是同一个想法' } },
   { id:'zulipmcp', y:'2026', name:'zulipmcp', src:'https://github.com/zulip/zulipmcp',
@@ -57,7 +57,7 @@ export const T = {
     bust:'3D scanned STL, may as well use it',
     shodanPlaque2:'System Shock © Nightdive',
     shodanLog:['navigating atlas balloons', 'long-horizon problem · step 37/112', 'cron · verifying forecast cycle ✓', 'pinged in #flight-ops · on it', 'deep researching polymers', 'interrupt received · investigating', 'R&D PR opened for review with HAL 9000', 'event · launch window open', 'looking at cat memes'],
-    catPet:'Li Hing Mui: “太好了，谢谢你”', catUp:'Li Hing Mui: “为什么？我不可以睡觉吗？”', catBack:'Li Hing Mui: “谢谢，晚安”', tagCat:'Li Hing Mui', sound:'sound', tagComms:'contact', commsHead:'comms open for widebeam broadcast',
+    catPet:'Li Hing Mui: “太好了，谢谢你”', catUp:'Li Hing Mui: “为什么？我不可以睡觉吗？”', catBack:'Li Hing Mui: “谢谢，晚安”', tagCat:'Li Hing Mui', sound:'sound', tagComms:'comms', commsHead:'comms open for widebeam broadcast',
   },
   zh:{
     title:'davy.computer',
@@ -81,6 +81,6 @@ export const T = {
     bust:'3D 扫描出来的 STL，不用白不用',
     shodanPlaque2:'《System Shock》© Nightdive',
     shodanLog:['正在为 atlas 气球导航', '长周期问题 · 第 37/112 步', '定时任务 · 校验预报周期 ✓', '在 #flight-ops 被叫到 · 处理中', '深度研究聚合物', '收到打断 · 调查中', '研发 PR 已提交，和 HAL 9000 一起审阅', '事件 · 发射窗口开启', '在看猫咪表情包'],
-    catPet:'旅行梅：“太好了，谢谢你”', catUp:'旅行梅：“为什么？我不可以睡觉吗？”', catBack:'旅行梅：“谢谢，晚安”', tagCat:'旅行梅', sound:'声音', tagComms:'联系', commsHead:'通讯开放 · 宽波束广播',
+    catPet:'旅行梅：“太好了，谢谢你”', catUp:'旅行梅：“为什么？我不可以睡觉吗？”', catBack:'旅行梅：“谢谢，晚安”', tagCat:'旅行梅', sound:'声音', tagComms:'通讯', commsHead:'通讯开放 · 宽波束广播',
   },
 };

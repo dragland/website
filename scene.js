@@ -534,9 +534,6 @@ const holoState = { id:null, shown:null, flick:0, k:0, from:null, to:null };
 const holoTex = canvasTex(1024, 628, (x, w, h) => {
   x.clearRect(0, 0, w, h);
   const p = holoState.shown && byId(holoState.shown), mono = `ui-monospace, "JetBrains Mono", monospace, ${CJK}`, sans = `system-ui, "Inter", sans-serif, ${CJK}`;
-  x.strokeStyle = 'rgba(255,255,255,.5)'; x.lineWidth = 3; x.strokeRect(6, 6, w - 12, h - 12);
-  x.fillStyle = 'rgba(255,255,255,.9)'; for (const [a, b] of [[6,6],[w-6,6],[6,h-6],[w-6,h-6]]) x.fillRect(a - 14, b - 14, 28, 28);
-  x.fillStyle = 'rgba(255,255,255,.035)'; x.fillRect(6, 6, w - 12, h - 12);
   x.textBaseline = 'alphabetic';
   if (!p) {                                                     // the welcome screen: hello, world, typed out
     const lines = L().holoHello(coarse); let n = holoState.typed ?? 1e9, y = 0;
@@ -614,13 +611,17 @@ const projector = (() => {
         uv.x+=tear*(h(band*3.1+time)-0.5)*0.03*(0.3+flick);
         vec4 c=texture2D(map,uv); float lum=max(c.r,max(c.g,c.b))*c.a;
         float scan=0.78+0.22*sin(vUv.y*420.0-time*6.0); float roll=0.9+0.1*smoothstep(0.0,0.08,abs(fract(vUv.y-time*0.15)-0.5));
-        float edge=smoothstep(0.0,0.02,vUv.x)*smoothstep(0.0,0.02,1.0-vUv.x)*smoothstep(0.0,0.03,vUv.y)*smoothstep(0.0,0.03,1.0-vUv.y);
+        float edge=smoothstep(0.0,0.045,vUv.x)*smoothstep(0.0,0.045,1.0-vUv.x)*smoothstep(0.0,0.07,vUv.y)*smoothstep(0.0,0.07,1.0-vUv.y);   // light, no frame: it fades out at the edges
         float on=glow*(1.0-flick*0.6*h(floor(time*30.0)))*fade;
         vec3 col=mix(tint*lum, vec3(lum), pow(lum,3.0)*0.45)*scan*roll*1.6 + tint*0.04*(1.0-vUv.y);
         gl_FragColor=vec4(col*edge*on,1.0); }`,
   }));
   g.add(plane);
-  const backing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color:'#02060a', transparent:true, opacity:.9, depthWrite:false }));   // smoked glass, so the light reads against Earth
+  const backing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({   // a soft haze behind the light so it reads against Earth's clouds, no hard edge
+    transparent:true, depthWrite:false, uniforms:{ fade:holoU.fade },
+    vertexShader:`varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader:`uniform float fade; varying vec2 vUv; void main(){ vec2 d=abs(vUv-0.5)*2.0; float k=smoothstep(1.0,0.72,d.x)*smoothstep(1.0,0.66,d.y); gl_FragColor=vec4(0.008,0.024,0.04,0.9*k*fade); }`,
+  }));
   backing.position.z = -.003; backing.renderOrder = -1; g.add(backing);
   g.userData = { plane, beam, backing };
   const p = addProp({ id:'projector', group:g, kind:'projector', tagKey:'tagProjects', anchorY:HOLO.lift + HOLO.h + .03, noLift:true });
@@ -629,7 +630,7 @@ const projector = (() => {
 function sizeHolo(w, h) {
   const { plane, beam, backing } = projector.userData;
   plane.scale.set(w, h, 1); plane.position.y = HOLO.lift + h / 2;
-  backing.scale.set(w * 1.02, h * 1.03, 1); backing.position.y = plane.position.y;
+  backing.scale.set(w * 1.28, h * 1.42, 1); backing.position.y = plane.position.y;
   beam.scale.set(w, HOLO.lift, 1); beam.position.y = HOLO.lift / 2;
 }
 sizeHolo(HOLO.w, HOLO.h);
@@ -658,10 +659,18 @@ await loaded(.68);
 // --- SHODAN: WindBorne's AI teammate, named for System Shock's AI; her face on a green screen set into the wall, as on the Citadel executive deck (homage, © Nightdive Studios) ---
 {
   const S = .56;                                                                     // a plain square screen, set flush into the wall
-  const g = new THREE.Group(), dark = new THREE.MeshStandardMaterial({ color:'#121114', roughness:.45, metalness:.7 });
-  for (const [w, h, x, y] of [[S + .024, .012, 0, S / 2 + .006], [S + .024, .012, 0, -S / 2 - .006], [.012, S, S / 2 + .006, 0], [.012, S, -S / 2 - .006, 0]]) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, .004), dark); b.position.set(x, y, 0); g.add(b);
+  // a housing built into the wall: thick dark-metal bezel standing proud of the panelling, brass lip, the picture set back behind glass
+  const g = new THREE.Group(), dark = new THREE.MeshStandardMaterial({ color:'#141317', roughness:.38, metalness:.75 });
+  const B = .042, D = .036, O = S + 2 * B;                                         // bezel width, depth off the wall, outer size
+  for (const [w, h, x, y] of [[O, B, 0, (S + B) / 2], [O, B, 0, -(S + B) / 2], [B, S, (S + B) / 2, 0], [B, S, -(S + B) / 2, 0]]) {
+    const f = new THREE.Mesh(new RoundedBoxGeometry(w, h, D, 2, .006), dark); f.position.set(x, y, D / 2); f.castShadow = f.receiveShadow = true; g.add(f);
   }
+  const well = new THREE.Mesh(new THREE.BoxGeometry(S, S, .002), new THREE.MeshStandardMaterial({ color:'#040605', roughness:.9 })); well.position.z = .006; g.add(well);
+  for (const [w, h, x, y] of [[S + .008, .004, 0, S / 2 + .002], [S + .008, .004, 0, -S / 2 - .002], [.004, S + .008, S / 2 + .002, 0], [.004, S + .008, -S / 2 - .002, 0]]) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(w, h, .004), M.brass); r.position.set(x, y, D - .002); g.add(r);
+  }
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshPhysicalMaterial({ color:'#ffffff', roughness:.06, metalness:0, transparent:true, opacity:.07, envMapIntensity:1.2, depthWrite:false }));
+  glass.position.z = D - .008; g.add(glass);
   // SHODAN's face from the System Shock remake (© Nightdive Studios, credited on the screen and in its card), its LED grid filtered out, glowing on the panel
   const mono = `ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace, ${CJK}`, log = [];
   const G = a => `rgba(90,255,120,${a})`;
@@ -677,9 +686,9 @@ await loaded(.68);
     x.textAlign = 'center'; x.textBaseline = 'top'; x.font = `400 28px ${mono}`; x.fillStyle = G(.8); x.fillText(log.at(-1) || '', 512, 940);
     x.font = `400 19px ${mono}`; x.fillStyle = G(.38); x.fillText(L().shodanPlaque2, 512, 984);   // the credit, etched into the screen
   });
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshBasicMaterial({ map:tex, toneMapped:false })); g.add(screen);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshBasicMaterial({ map:tex, toneMapped:false })); screen.position.z = .008; g.add(screen);
   const spill = new THREE.PointLight('#5dff7c', .18, 1.2, 2); spill.position.set(0, 0, .06); g.add(spill);
-  g.position.set(HW - .003, 1.16, WIN.z + S / 2 + .08); g.rotation.y = -Math.PI / 2;   // flush in the right wall, just clear of the corner rib
+  g.position.set(HW - .003, 1.16, WIN.z + O / 2 + .08); g.rotation.y = -Math.PI / 2;   // flush in the right wall, just clear of the corner rib
   let k = 0;
   const tick = () => { const lines = L().shodanLog, d = new Date(); log.push(`${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}Z  ${lines[k++ % lines.length]}`); if (log.length > 20) log.shift(); };
   for (let i = 0; i < 7; i++) tick(); setInterval(() => { tick(); redraw(tex); }, 3200); addEventListener('langchange', () => redraw(tex));
@@ -1070,11 +1079,18 @@ const cat = await (async () => {
   const body = part('cat_body'); torso.add(body);
   const tailGroup = new THREE.Group(); torso.add(tailGroup); tailGroup.add(part('cat_tail'));
   const headPivot = new THREE.Group(); headPivot.position.copy(glb('cat_headpivot').position); torso.add(headPivot);
-  const legMat = new THREE.MeshPhysicalMaterial({ color:'#b98a62', roughness:.9, sheen:1, sheenColor:new THREE.Color('#ffe2c2'), sheenRoughness:.4 });
   const pawMat = new THREE.MeshPhysicalMaterial({ color:'#e6cfb4', roughness:.9, sheen:1, sheenColor:new THREE.Color('#fff2e0'), sheenRoughness:.4 });
+  // legs wear his own coat: a patch of the flank's fur, mapped onto a tapered leg (thick at the haunch, thin at the ankle)
+  const flank = (() => { const P = body.geometry.attributes.position, U = body.geometry.attributes.uv; let best = 0;
+    for (let i = 1; i < P.count; i++) if (Math.abs(P.getX(i)) - Math.abs(P.getY(i) - .04) > Math.abs(P.getX(best)) - Math.abs(P.getY(best) - .04)) best = i;
+    return [U.getX(best), U.getY(best)]; })();
+  const legGeo = k => { const g2 = new THREE.LatheGeometry([[0, 0], [.0095, 0], [.0105, .2], [.0125, .55], [.017, .85], [.02, 1], [0, 1.05]].map(([r, y]) => new THREE.Vector2(r * k, y)), 14), uv = g2.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, flank[0] + (uv.getX(i) - .5) * .05, flank[1] + (uv.getY(i) - .5) * .09);
+    return g2; };
+  const legGeos = [legGeo(.85), legGeo(1.1)];
   const legs = [[.04, .082, 1], [-.04, .082, 1], [.047, -.075, 0], [-.047, -.075, 0]].map(([x, z, front]) => {
     const leg = new THREE.Group(); leg.position.set(x, .004, z); leg.visible = false; g.add(leg);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(front ? .0125 : .016, front ? .009 : .01, 1, 12).translate(0, .5, 0), legMat); leg.add(shin);
+    const shin = new THREE.Mesh(legGeos[front ? 0 : 1], furVC); leg.add(shin);
     const paw = new THREE.Mesh(new THREE.SphereGeometry(.012, 12, 8), pawMat); paw.scale.set(1, .55, 1.3); paw.position.set(0, .004, .004); leg.add(paw);
     leg.userData = { shin, paw }; return leg;
   });
@@ -1190,8 +1206,11 @@ const captionEl = document.getElementById('caption'); let captionTimer, captionT
 function say(text, ms = 4200) {                                 // a subtitle that types itself out, the way found things speak in games
   clearTimeout(captionTimer); if (ms) captionTimer = setTimeout(() => captionEl.classList.remove('on'), ms + text.length * 22);
   if (text === captionText && captionEl.classList.contains('on')) return;
-  captionText = text; clearInterval(captionTyper); let i = 0; captionEl.textContent = ''; captionEl.classList.add('on', 'typing');
-  captionTyper = setInterval(() => { i += 2; captionEl.textContent = text.slice(0, i); if (i >= text.length) { clearInterval(captionTyper); captionEl.classList.remove('typing'); } }, 22);
+  // the whole line is laid out from the start, the untyped part invisible, so words never move as it types and wraps
+  captionText = text; clearInterval(captionTyper); let i = 0;
+  const typed = document.createTextNode(''), caret = document.createElement('span'), rest = document.createElement('span');
+  caret.className = 'caret'; rest.className = 'rest'; rest.textContent = text; captionEl.replaceChildren(typed, caret, rest); captionEl.classList.add('on', 'typing');
+  captionTyper = setInterval(() => { i += 2; typed.data = text.slice(0, i); rest.textContent = text.slice(i); if (i >= text.length) { clearInterval(captionTyper); captionEl.classList.remove('typing'); } }, 22);
 }
 const unsay = (ms = 900) => { clearTimeout(captionTimer); captionTimer = setTimeout(() => { captionEl.classList.remove('on'); captionText = ''; }, ms); };
 const hoverLine = p => {                                         // what a prop says when you look at it
@@ -1199,7 +1218,7 @@ const hoverLine = p => {                                         // what a prop 
   if (cap) return cap;
   if (p.id === 'cat') return L().catHover;
   const pr = byId(p.id) || (p.kind === 'projector' && holoState.id && byId(holoState.id));
-  if (pr) return pr[lang].tag ? `${pname(pr)} · ${pr[lang].tag}` : pname(pr);
+  if (pr) return pr[lang].tag || pname(pr);   // the floating label already names it
   if (p.kind === 'projector') return L().tagProjects;
   return null;
 };
@@ -1252,7 +1271,8 @@ function flyTo(to, ms, done) { fly = { from:{ pos:camState.pos.clone(), look:cam
 // the viewer: fly square-on to the hologram, grow it to the window's shape, then lay the real page exactly over it
 const viewer = document.getElementById('viewer'), vFrame = viewer.querySelector('.frame'), vStage = viewer.querySelector('.stage');
 const vTitle = viewer.querySelector('.ti'), vOpen = viewer.querySelector('.open'), vSrc = viewer.querySelector('.src'), vRail = viewer.querySelector('.rail');
-PROJECTS.filter(p => !p.aside).forEach(p => { const b = document.createElement('button'); b.dataset.id = p.id; b.onclick = () => showProject(p.id); vRail.appendChild(b); });
+[...PROJECTS.filter(p => p.aside), ...PROJECTS.filter(p => !p.aside)].forEach(p => {   // comms first, so every path is reachable from here
+  const b = document.createElement('button'); b.dataset.id = p.id; b.onclick = () => showProject(p.id); vRail.appendChild(b); });
 const railLabels = () => vRail.querySelectorAll('button').forEach(b => { const p = byId(b.dataset.id); b.textContent = pname(p); });
 let current = null;
 function frameRect() {
