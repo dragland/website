@@ -29,7 +29,9 @@ function fromGLB(prefix, mats, group = new THREE.Group()) {
   });
   return group;
 }
-const glassMat = (o = {}) => new THREE.MeshPhysicalMaterial({ color:'#ffffff', roughness:.03, transmission:1, thickness:.006, ior:1.5, envMapIntensity:1.6, specularIntensity:1, ...o });
+const glassMat = (o = {}) => matchMedia('(pointer: coarse)').matches
+  ? new THREE.MeshPhysicalMaterial({ color:'#ffffff', roughness:.03, transparent:true, opacity:.22, envMapIntensity:1.8, specularIntensity:1, depthWrite:false, ...o })
+  : new THREE.MeshPhysicalMaterial({ color:'#ffffff', roughness:.03, transmission:1, thickness:.006, ior:1.5, envMapIntensity:1.6, specularIntensity:1, ...o });
 // liquid and ice stay out of the transmission pass, or the glass around them would hide them
 const whisky = (o = {}) => new THREE.MeshPhysicalMaterial({ color:'#a24e14', emissive:'#4a1a04', roughness:.06, clearcoat:1, envMapIntensity:1.4, ...o });
 const iceMat = () => new THREE.MeshPhysicalMaterial({ color:'#d8e6ee', emissive:'#0e0d0b', roughness:.12, clearcoat:1, envMapIntensity:1.8 });
@@ -62,18 +64,15 @@ composer.addPass(new RenderPass(scene, camera));
 const ao = (coarse || Q.get('ao') !== '1') ? null : new GTAOPass(scene, camera, 1, 1);
 if (ao) { ao.blendIntensity = .85; ao.updateGtaoMaterial({ radius:.18, distanceExponent:1.4, thickness:1, scale:1 }); composer.addPass(ao); }
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .35, .35, 1.25); if (Q.get('bloom') !== '0') composer.addPass(bloom);
-// interactables shimmer, the way games mark what you can use: a faint aura at rest, bright on hover
-const aura = new OutlinePass(new THREE.Vector2(1, 1), scene, camera), auraHot = new OutlinePass(new THREE.Vector2(1, 1), scene, camera);
-for (const [o, c, k] of [[aura, '#ffd9a8', .9], [auraHot, '#e8fbff', 3.2]]) { o.visibleEdgeColor.set(c); o.hiddenEdgeColor.set('#000'); o.edgeStrength = k; o.edgeGlow = .8; o.edgeThickness = 1.6; composer.addPass(o); }
-composer.addPass(new OutputPass());
-const grain = new ShaderPass({
-  uniforms:{ tDiffuse:{ value:null }, time:{ value:0 } },
-  vertexShader:`varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-  fragmentShader:`uniform sampler2D tDiffuse; uniform float time; varying vec2 vUv;
-    float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233))+time)*43758.5453); }
-    void main(){ vec4 c=texture2D(tDiffuse,vUv); vec2 d=vUv-0.5; float vig=smoothstep(0.85,0.25,length(d*vec2(1.0,0.85)));
-      c.rgb*=mix(0.62,1.0,vig); c.rgb+=(h(vUv*1000.0)-0.5)*0.035; gl_FragColor=c; }`,
-}); composer.addPass(grain);
+// what you can use lights up on hover, the way games mark it; the outline re-renders the scene, so it only runs while something is hovered
+const auraHot = new OutlinePass(new THREE.Vector2(1, 1), scene, camera);
+auraHot.visibleEdgeColor.set('#e8fbff'); auraHot.hiddenEdgeColor.set('#000'); auraHot.edgeStrength = 3.2; auraHot.edgeGlow = .8; auraHot.edgeThickness = 1.6; auraHot.enabled = false; composer.addPass(auraHot);
+// tone mapping, then vignette and film grain, in one full-screen pass
+const output = new OutputPass(), grain = output; output.uniforms.time = { value:0 };
+output.material.fragmentShader = output.material.fragmentShader
+  .replace('void main() {', 'uniform float time;\nfloat grainHash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233))+time)*43758.5453); }\nvoid main() {')
+  .replace(/}\s*$/, '\tvec2 vd = vUv - 0.5; gl_FragColor.rgb *= mix(0.62, 1.0, smoothstep(0.85, 0.25, length(vd * vec2(1.0, 0.85))));\n\tgl_FragColor.rgb += (grainHash(vUv * 1000.0) - 0.5) * 0.035;\n}');
+composer.addPass(output);
 
 // ================= helpers =================
 function canvasTex(w, h, draw, srgb = true) {
@@ -359,7 +358,7 @@ const earthMat = new THREE.ShaderMaterial({
       #include <colorspace_fragment>
     }`,
 });
-const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R, 160, 100), earthMat); earth.add(earthMesh);
+const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R, 128, 72), earthMat); earth.add(earthMesh);
 const cloudMat = new THREE.ShaderMaterial({
   transparent:true, depthWrite:false, uniforms:{ sun:{ value:sunDir }, cl:{ value:cloudTex } },
   vertexShader:`varying vec2 vUv; varying vec3 vN; void main(){ vUv=uv; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
@@ -369,8 +368,8 @@ const cloudMat = new THREE.ShaderMaterial({
       #include <colorspace_fragment>
     }`,
 });
-const clouds = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.006, 160, 100), cloudMat); earth.add(clouds);
-earth.add(new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.045, 96, 64), new THREE.ShaderMaterial({
+const clouds = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.006, 128, 72), cloudMat); earth.add(clouds);
+earth.add(new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.045, 64, 40), new THREE.ShaderMaterial({
   transparent:true, depthWrite:false, side:THREE.BackSide, blending:THREE.AdditiveBlending, uniforms:{ sun:{ value:sunDir } },
   vertexShader:`varying vec3 vN; varying vec3 vW; void main(){ vN=normalize(mat3(modelMatrix)*normal); vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
   fragmentShader:`uniform vec3 sun; varying vec3 vN; varying vec3 vW;
@@ -392,7 +391,7 @@ earth.add(new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.045, 96, 64), new 
 }
 
 // WindBorne balloons drifting with the wind
-const BALLOONS = 3500, TRAIL = 16, balloons = [];
+const BALLOONS = matchMedia('(pointer: coarse)').matches ? 2200 : 3500, TRAIL = 16, balloons = [];
 const bPos = new Float32Array(BALLOONS * 3), bGeom = new THREE.BufferGeometry(); bGeom.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
 const bDot = canvasTex(64, 64, (x) => { const g = x.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,'rgba(255,255,255,1)'); g.addColorStop(.25,'rgba(255,225,190,.9)'); g.addColorStop(1,'rgba(255,190,120,0)'); x.fillStyle = g; x.fillRect(0,0,64,64); });
 const bPts = new THREE.Points(bGeom, new THREE.PointsMaterial({ size:.09, map:bDot, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending }));
@@ -401,7 +400,7 @@ const trailPos = new Float32Array(BALLOONS * (TRAIL - 1) * 6), trailCol = new Fl
 const tGeom = new THREE.BufferGeometry(); tGeom.setAttribute('position', new THREE.BufferAttribute(trailPos, 3)); tGeom.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
 const bTrails = new THREE.LineSegments(tGeom, new THREE.LineBasicMaterial({ vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
 bTrails.frustumCulled = false; earthMesh.add(bTrails);
-const latlon = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat) * Math.cos(lon), r * Math.sin(lat), r * Math.cos(lat) * Math.sin(lon));
+const latlon = (lat, lon, r, v = new THREE.Vector3()) => v.set(r * Math.cos(lat) * Math.cos(lon), r * Math.sin(lat), r * Math.cos(lat) * Math.sin(lon));
 // The wind, rad/s along longitude (u) and latitude (v): westerly jets at mid-latitudes that meander as
 // Rossby waves drifting east, easterly trades in the tropics, polar easterlies. Each balloon flies its
 // own altitude, so it rides a stronger or weaker, sometimes reversed, layer (stratospheric easterlies).
@@ -437,21 +436,26 @@ function drift(b, dt) {
 }
 // warm up: let every balloon fly for a while so the trails exist from the first frame
 for (const b of balloons) for (let k = 0; k < TRAIL; k++) { drift(b, SAMPLE); b.hist.push(latlon(b.lat, b.lon, R_B)); }
+const FADE = Array.from({ length:TRAIL }, (_, k) => (k / TRAIL) ** 2 * .42);
 function writeTrails(i, b) {
   const h = b.hist;
   for (let k = 0; k < TRAIL - 1; k++) {
-    const a = h[k + 1], c = k + 2 < TRAIL ? h[k + 2] : b.head, o = (i * (TRAIL - 1) + k) * 6; trailPos.set([a.x, a.y, a.z, c.x, c.y, c.z], o);
-    const f0 = (k / TRAIL) ** 2 * .42, f1 = ((k + 1) / TRAIL) ** 2 * .42; trailCol.set([f0, f0 * .82, f0 * .6, f1, f1 * .82, f1 * .6], o);
+    const a = h[k + 1], c = k + 2 < TRAIL ? h[k + 2] : b.head, o = (i * (TRAIL - 1) + k) * 6;
+    trailPos[o] = a.x; trailPos[o + 1] = a.y; trailPos[o + 2] = a.z; trailPos[o + 3] = c.x; trailPos[o + 4] = c.y; trailPos[o + 5] = c.z;
+    const f0 = FADE[k], f1 = FADE[k + 1]; trailCol[o] = f0; trailCol[o + 1] = f0 * .82; trailCol[o + 2] = f0 * .6; trailCol[o + 3] = f1; trailCol[o + 4] = f1 * .82; trailCol[o + 5] = f1 * .6;
   }
 }
-function updateBalloons(dt) {
+let bPhase = 0;
+function updateBalloons(dt) {                                  // a third of the fleet steps each frame (3× the time): drift is slow, nobody sees the stagger
   dt = Math.min(dt, .1); windT += dt; trailClock += dt;
   const sample = trailClock >= SAMPLE; if (sample) trailClock = 0;
-  balloons.forEach((b, i) => {
-    drift(b, dt); b.head.copy(latlon(b.lat, b.lon, R_B)); bPos.set([b.head.x, b.head.y, b.head.z], i * 3);
-    if (sample) { b.hist.push(b.head.clone()); b.hist.shift(); writeTrails(i, b); }
-    else { const p = b.hist[TRAIL - 1], o = (i * (TRAIL - 1) + TRAIL - 2) * 6; trailPos.set([p.x, p.y, p.z, b.head.x, b.head.y, b.head.z], o); }
-  });
+  bPhase = (bPhase + 1) % 3;
+  for (let i = 0; i < BALLOONS; i++) {
+    const b = balloons[i];
+    if (i % 3 === bPhase) { drift(b, dt * 3); latlon(b.lat, b.lon, R_B, b.head); bPos[i * 3] = b.head.x; bPos[i * 3 + 1] = b.head.y; bPos[i * 3 + 2] = b.head.z; }
+    if (sample) { b.hist.push(b.hist.shift().copy(b.head)); writeTrails(i, b); }
+    else if (i % 3 === bPhase) { const p = b.hist[TRAIL - 1], o = (i * (TRAIL - 1) + TRAIL - 2) * 6; trailPos[o] = p.x; trailPos[o + 1] = p.y; trailPos[o + 2] = p.z; trailPos[o + 3] = b.head.x; trailPos[o + 4] = b.head.y; trailPos[o + 5] = b.head.z; }
+  }
   bGeom.attributes.position.needsUpdate = tGeom.attributes.position.needsUpdate = true;
   if (sample) tGeom.attributes.color.needsUpdate = true;
 }
@@ -477,7 +481,6 @@ const DESK_Y = .75;
   const top = new THREE.Mesh(new RoundedBoxGeometry(2 * HW, .014, .7, 4, .006), new THREE.MeshPhysicalMaterial({ map:wt, normalMap:wn.normal, normalScale:new THREE.Vector2(.5, .5), roughness:1, roughnessMap:wn.rough, clearcoat:.15, clearcoatRoughness:.5, envMapIntensity:.12, specularIntensity:.25 }));
   top.position.set(0, DESK_Y - .007, -.34); top.receiveShadow = true; scene.add(top);
   const under = new THREE.Mesh(new THREE.BoxGeometry(1.3, .004, .004), M.warm); under.position.set(0, DESK_Y - .06, .04); scene.add(under);
-  const ul = new THREE.PointLight('#ffae66', .45, 1.1, 2); ul.position.set(0, DESK_Y - .22, .1); scene.add(ul);
 }
 
 // ================= props =================
@@ -572,8 +575,7 @@ const projector = (() => {
   g.add(plane);
   const backing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color:'#02060a', transparent:true, opacity:.9, depthWrite:false }));   // smoked glass, so the light reads against Earth
   backing.position.z = -.003; backing.renderOrder = -1; g.add(backing);
-  const light = new THREE.PointLight(HOLO_C, .1, .7, 2); light.position.set(0, .15, .1); g.add(light);
-  g.userData = { plane, beam, light, backing };
+  g.userData = { plane, beam, backing };
   const p = addProp({ id:'projector', group:g, kind:'projector', tagKey:'tagProjects', anchorY:HOLO.lift + HOLO.h + .03, noLift:true });
   p.hit = plane; return g;
 })();
@@ -604,6 +606,7 @@ function holoShow(id) {
   addProp({ id:'windborne', group:g, kind:'project', tag:'WINDBORNE · 2023—', anchorY:-.18, tagX:0, noLift:true });
 }
 
+let shodanFlicker = () => {};
 // --- SHODAN: WindBorne's AI teammate, named for System Shock's AI; her face on a green screen set into the wall, as on the Citadel executive deck (homage, © Nightdive Studios) ---
 {
   const S = .56;                                                                     // a plain square screen, set flush into the wall
@@ -612,16 +615,15 @@ function holoShow(id) {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, .004), dark); b.position.set(x, y, 0); g.add(b);
   }
   // SHODAN's face from the System Shock remake (© Nightdive Studios, credited on the screen and in its card), its LED grid filtered out, glowing on the panel
-  const mono = `ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace, ${CJK}`, t0 = performance.now(), log = [];
+  const mono = `ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace, ${CJK}`, log = [];
   const G = a => `rgba(90,255,120,${a})`;
   const face = await new Promise(res => { const im = new Image(); im.onload = () => res(im); im.src = 'shodan.webp'; });
   const bloom = document.createElement('canvas'); bloom.width = bloom.height = 512;
   { const b = bloom.getContext('2d'); b.filter = 'blur(10px)'; b.drawImage(face, 0, 0, 512, 512); }
   const tex = canvasTex(1024, 1024, (x, w, h) => {
-    const t = (performance.now() - t0) / 1000, flick = .9 + .1 * Math.sin(t * 19) * Math.sin(t * 2.7), breathe = .5 + .5 * Math.sin(t * 1.3);
     x.globalCompositeOperation = 'source-over'; x.fillStyle = '#010a03'; x.fillRect(0, 0, w, h);
-    x.globalAlpha = flick; x.drawImage(face, 0, 0, 1024, 1024);
-    x.globalCompositeOperation = 'lighter'; x.globalAlpha = .25 + .2 * breathe; x.drawImage(bloom, 0, 0, 1024, 1024);
+    x.drawImage(face, 0, 0, 1024, 1024);
+    x.globalCompositeOperation = 'lighter'; x.globalAlpha = .35; x.drawImage(bloom, 0, 0, 1024, 1024);
     x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
     const fade = x.createLinearGradient(0, 860, 0, 940); fade.addColorStop(0, 'rgba(1,10,3,0)'); fade.addColorStop(1, 'rgba(1,10,3,.92)'); x.fillStyle = fade; x.fillRect(0, 860, w, h - 860);
     x.textAlign = 'center'; x.textBaseline = 'top'; x.font = `400 28px ${mono}`; x.fillStyle = G(.8); x.fillText(log.at(-1) || '', 512, 940);
@@ -632,8 +634,8 @@ function holoShow(id) {
   g.position.set(HW - .003, 1.16, WIN.z + S / 2 + .08); g.rotation.y = -Math.PI / 2;   // flush in the right wall, just clear of the corner rib
   let k = 0;
   const tick = () => { const lines = L().shodanLog, d = new Date(); log.push(`${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}Z  ${lines[k++ % lines.length]}`); if (log.length > 20) log.shift(); };
-  for (let i = 0; i < 7; i++) tick(); setInterval(tick, 3200);
-  setInterval(() => redraw(tex), 200);
+  for (let i = 0; i < 7; i++) tick(); setInterval(() => { tick(); redraw(tex); }, 3200); addEventListener('langchange', () => redraw(tex));
+  shodanFlicker = t => screen.material.color.setScalar(.92 + .08 * Math.sin(t * 19) * Math.sin(t * 2.7) + .06 * Math.sin(t * 1.3));   // flicker and breathe without repainting the canvas
   addProp({ id:'shodan', group:g, kind:'project', tag:'SHODAN · 2026', anchorY:.29, noLift:true });
 }
 
@@ -907,7 +909,7 @@ const sfNow = () => new Date(new Date().toLocaleString('en-US', { timeZone:'Amer
   const g = new THREE.Group(), ti = new THREE.MeshStandardMaterial({ color:'#a7acb2', metalness:1, roughness:.28 }), shell = new THREE.MeshPhysicalMaterial({ color:'#2a2c30', roughness:.35, clearcoat:.5 });
   const band = new THREE.CatmullRomCurve3([[-.064, .006, -.13], [-.066, .009, -.06], [-.064, .014, -.004], [-.03, .016, .006], [0, .015, .008], [.03, .016, .006], [.064, .014, -.004]].map(p => new THREE.Vector3(...p)));
   g.add(new THREE.Mesh(new THREE.TubeGeometry(band, 64, .0016, 8), ti));
-  for (const sx of [-1, 1]) { const pad = new THREE.Mesh(new THREE.SphereGeometry(.004, 12, 8), new THREE.MeshPhysicalMaterial({ color:'#cfd3d6', transmission:.6, roughness:.4 })); pad.scale.set(.6, 1.2, .5); pad.position.set(sx * .008, .009, .004); g.add(pad); }
+  for (const sx of [-1, 1]) { const pad = new THREE.Mesh(new THREE.SphereGeometry(.004, 12, 8), new THREE.MeshStandardMaterial({ color:'#cfd3d6', transparent:true, opacity:.55, roughness:.4 })); pad.scale.set(.6, 1.2, .5); pad.position.set(sx * .008, .009, .004); g.add(pad); }
   const arm = new THREE.Mesh(new RoundedBoxGeometry(.009, .016, .07, 3, .004), shell); arm.position.set(.068, .015, -.04); g.add(arm);
   const pod = new THREE.Mesh(new RoundedBoxGeometry(.011, .015, .032, 3, .005), shell); pod.position.set(.068, .011, -.11); g.add(pod);
   const tether = new THREE.Mesh(new THREE.BoxGeometry(.004, .004, .03), shell); tether.position.set(.068, .009, -.08); g.add(tether);
@@ -1134,7 +1136,6 @@ props.forEach(p => {
   tagLayer.appendChild(a); p.el = a;
 });
 const glows = props.filter(p => !['glitch', 'projector', 'windborne', 'shodan'].includes(p.id));
-aura.selectedObjects = glows.map(p => p.group);
 const captionEl = document.getElementById('caption'); let captionTimer, captionTyper, captionText = '';
 function say(text, ms = 4200) {                                 // a subtitle that types itself out, the way found things speak in games
   clearTimeout(captionTimer); if (ms) captionTimer = setTimeout(() => captionEl.classList.remove('on'), ms + text.length * 22);
@@ -1363,7 +1364,7 @@ function frame() {
     if (!p.noLift && p !== cat) p.group.position.y = p.base.y + p.lift * .015;
     if (p.el) { const hot = p === hover; if (hot && !p.el.classList.contains('hot') && document.body.classList.contains('calm')) typeTag(p); p.el.classList.toggle('hot', hot); }
     if (p === props[0]) { const h = hover && glows.includes(hover) ? [hover.group] : []; if (auraHot.selectedObjects[0] !== h[0]) { auraHot.selectedObjects = h; auraHot.visibleEdgeColor.set(hover && opens(hover) ? HOLO_HEX : '#ffd9a8'); }
-      aura.edgeStrength = focused ? 0 : .45 + .55 * (.5 - .5 * Math.cos(t * 2 * Math.PI / 3.6)); auraHot.edgeStrength = focused ? 0 : 3.2; }
+      auraHot.enabled = !focused && auraHot.selectedObjects.length > 0; }
   });
 
   // hologram: shows whatever project you're over, idles on the list
@@ -1417,6 +1418,7 @@ function frame() {
   }
 
   if (now - lastSlow > 120) { lastSlow = now; redraw(radioTex); }
+  shodanFlicker(t);
   if (watchTex.userData.m !== new Date().getMinutes()) { watchTex.userData.m = new Date().getMinutes(); redraw(watchTex); }
 
   // tags + scan
@@ -1440,4 +1442,4 @@ function frame() {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-if (Q.has('debug')) window.dbg = { hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
+if (Q.has('debug')) window.dbg = { renderer, composer, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
