@@ -57,7 +57,7 @@ export const T = {
     bust:'3D scanned STL, may as well use it',
     shodanPlaque2:'System Shock © Nightdive',
     shodanLog:['navigating atlas balloons', 'long-horizon problem · step 37/112', 'cron · verifying forecast cycle ✓', 'pinged in #flight-ops · on it', 'deep researching polymers', 'interrupt received · investigating', 'R&D PR opened for review with HAL 9000', 'event · launch window open', 'looking at cat memes'],
-    catPet:'Li Hing Mui: “太好了，谢谢你”', catUp:'Li Hing Mui: “为什么？我不可以睡觉吗？”', catBack:'Li Hing Mui: “谢谢，晚安”', tagCat:'Li Hing Mui', sound:'sound', tagComms:'comms', commsHead:'comms open for widebeam broadcast',
+    catPet:'Li Hing Mui: “好舒服～谢谢你”', catUp:'Li Hing Mui: “干嘛呀？还让不让猫睡觉了？”', catBack:'Li Hing Mui: “谢啦，晚安”', tagCat:'Li Hing Mui', sound:'sound', tagComms:'comms', commsHead:'comms open for widebeam broadcast',
   },
   zh:{
     title:'davy.computer',
@@ -81,6 +81,6 @@ export const T = {
     bust:'3D 扫描出来的 STL，不用白不用',
     shodanPlaque2:'《System Shock》© Nightdive',
     shodanLog:['正在为 atlas 气球导航', '长周期问题 · 第 37/112 步', '定时任务 · 校验预报周期 ✓', '在 #flight-ops 被叫到 · 处理中', '深度研究聚合物', '收到打断 · 调查中', '研发 PR 已提交，和 HAL 9000 一起审阅', '事件 · 发射窗口开启', '在看猫咪表情包'],
-    catPet:'旅行梅：“太好了，谢谢你”', catUp:'旅行梅：“为什么？我不可以睡觉吗？”', catBack:'旅行梅：“谢谢，晚安”', tagCat:'旅行梅', sound:'声音', tagComms:'通讯', commsHead:'通讯开放 · 宽波束广播',
+    catPet:'旅行梅：“好舒服～谢谢你”', catUp:'旅行梅：“干嘛呀？还让不让猫睡觉了？”', catBack:'旅行梅：“谢啦，晚安”', tagCat:'旅行梅', sound:'声音', tagComms:'通讯', commsHead:'通讯开放 · 宽波束广播',
   },
 };
