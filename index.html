@@ -17,6 +17,15 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A desk on a space-station observation deck, Earth in the porthole, the ship’s cat being petted">
 <meta name="twitter:card" content="summary_large_image">
+<!-- Google Analytics, production host only (previews and the reel stay untracked) -->
+<script>
+  const GA_ID = 'G-JZS6FQLS72';
+  window.dataLayer = window.dataLayer || []; function gtag() { dataLayer.push(arguments); }
+  if (location.hostname === 'davy.computer') {
+    const s = document.createElement('script'); s.async = true; s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_ID; document.head.appendChild(s);
+    gtag('js', new Date()); gtag('config', GA_ID);
+  }
+</script>
 <style>
   :root { --ink:#e8eef6; --dim:#8a97a8; --glow:#ffc98a; --holo:#ff5ccf; --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace; }
   * { box-sizing: border-box; }

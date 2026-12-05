@@ -1262,7 +1262,7 @@ function catMove(now) {
   if (t >= 2.1) { P.torso.position.y = 0; P.torso.rotation.x = 0; P.torso.scale.set(1, 1, 1); P.legs.forEach(l => l.visible = false); cat.group.position.y = cat.home.pos.y; cat.move = null; m.done?.(); }
 }
 function wake() { cat.awake = true; clearTimeout(cat.nap); cat.nap = setTimeout(() => cat.awake = false, 7000); }
-function petTap() { cat.twitch = 1; cat.pet = Math.min(1, cat.pet + .7); cat.lastPet = now0() + 1400; if (!cat.purring) { cat.purring = true; purr(true); } say(L().catPet, 2600); }
+function petTap() { window.gtag?.('event', 'pet_cat'); cat.twitch = 1; cat.pet = Math.min(1, cat.pet + .7); cat.lastPet = now0() + 1400; if (!cat.purring) { cat.purring = true; purr(true); } say(L().catPet, 2600); }
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -1292,6 +1292,7 @@ function placeFocus(snap) {
   return f;
 }
 function showProject(id) {
+  window.gtag?.('event', 'open_project', { project:id });
   const p = byId(id); holoShow(id); current = id; const l = L(), x = p[lang];
   vTitle.innerHTML = `<b>${pname(p)}</b>${x.tag ? `<span> — ${x.tag}</span>` : ''}`;
   const out = p.live || p.pdf || p.src;
