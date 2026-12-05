@@ -512,7 +512,16 @@ const DESK_Y = .75;
   const under = new THREE.Mesh(new THREE.BoxGeometry(1.3, .004, .004), M.warm); under.position.set(0, DESK_Y - .06, .04); scene.add(under);
 }
 
-await loaded(.6);
+// where you sit, on a phone held upright and at a desk
+const VIEW = { phone:{ eye:[.05, 1.28, .7], aim:[.05, 1.1, -.6], fov:() => 60 }, desk:{ eye:[0, 1.17, .53], aim:[0, .92, -.75], fov:a => THREE.MathUtils.clamp(50 * (1.6 / a) ** .35, 42, 56) } };
+// the room is built: show it behind the loading bar, a still that fills in as the props are made
+function previewRoom() {
+  const w = innerWidth, h = innerHeight, v = w < h * .95 ? VIEW.phone : VIEW.desk;
+  renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h);
+  camera.aspect = w / h; camera.fov = v.fov(camera.aspect); camera.updateProjectionMatrix(); camera.position.set(...v.eye); camera.lookAt(...v.aim);
+  renderer.shadowMap.needsUpdate = true; composer.render(); boot.classList.add('room');
+}
+previewRoom(); await loaded(.6);
 // ================= props =================
 const props = [];
 function addProp(p) { p.base = p.group.position.clone(); p.lift = 0; p.group.traverse(m => m.userData.prop = p); props.push(p); scene.add(p.group); return p; }
@@ -752,7 +761,7 @@ const sfNow = () => { const s = Date.now() / 1000 | 0; if (s !== sfAt) { sfAt = 
   addProp({ id:'seiko', group:g, kind:'personal', caption:() => L().seiko(sfNow().toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US', { hour:'numeric', minute:'2-digit' })), anchorY:.03 });
 }
 
-await loaded(.76);
+previewRoom(); await loaded(.76);
 // --- the Miata: a 1:32 Soul Red ND RF, modelled in Blender from the real car's dimensions ---
 {
   const g = fromGLB('miata', {
@@ -1035,7 +1044,7 @@ await loaded(.84);
   addProp({ id:'resume', group:g, kind:'resume', tagKey:'tagResume', anchorY:.02, tagX:.05, tagZ:.1, noLift:true });
 }
 
-await loaded(.9);
+previewRoom(); await loaded(.9);
 // --- Mui, loafing on the resume like in his birthday-candle photo: head up, eyes shut, paws tucked, tail along his side ---
 // modelled and textured in Blender (blender/build.py)
 const cat = await (async () => {
@@ -1136,8 +1145,8 @@ function resize() {
   renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h);
   camera.aspect = w / h;
   portrait = w < h * .95;
-  if (portrait) { camera.fov = 60; EYE.set(.05, 1.28, .7); AIM.set(.05, 1.1, -.6); LIM = { yaw:.72, up:.42, down:.3 }; }
-  else { camera.fov = THREE.MathUtils.clamp(50 * (1.6 / camera.aspect) ** .35, 42, 56); EYE.set(0, 1.17, .53); AIM.set(0, .92, -.75); LIM = { yaw:.3, up:.26, down:.18 }; }
+  const v = portrait ? VIEW.phone : VIEW.desk; camera.fov = v.fov(camera.aspect); EYE.set(...v.eye); AIM.set(...v.aim);
+  LIM = portrait ? { yaw:.72, up:.42, down:.3 } : { yaw:.3, up:.26, down:.18 };
   placeProjector();
   if (!focused && !fly) { camState.pos.copy(EYE); camState.look.copy(AIM); }
   if (focused && !fly) placeFocus(true);
