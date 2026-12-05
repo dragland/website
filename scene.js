@@ -1065,13 +1065,19 @@ await loaded(.84);
 previewRoom(); await loaded(.9);
 // --- Mui, loafing on the resume like in his birthday-candle photo: head up, eyes shut, paws tucked, tail along his side ---
 // modelled and textured in Blender (blender/build.py)
+// the orb's cyan glow would wash him out as he hops past it, so his materials skip that one light
+const orbView = { value:new THREE.Vector3() };
+scene.onBeforeRender = (r, s, cam) => orbView.value.setFromMatrixPosition(orb.userData.light.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+const noOrb = m => { m.onBeforeCompile = sh => { sh.uniforms.orbView = orbView;
+  sh.fragmentShader = 'uniform vec3 orbView;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getPointLightInfo( pointLight, geometryPosition, directLight );',
+    'getPointLightInfo( pointLight, geometryPosition, directLight ); if ( distance( pointLight.position, orbView ) < .003 ) directLight.color = vec3( 0. );')); }; return m; };
 const cat = await (async () => {
   const g = new THREE.Group();
-  // the coat is baked in Blender: tabby colours times combed fur strands, plus the strands' relief as a normal map
+  // the coat is painted and baked in Blender: his dusty apricot-cream tabby times combed fur strands, plus the strands' relief as a normal map
   const [furMap, furNrm] = await Promise.all([ASSET.fur, ASSET.furNormal]);
   furMap.colorSpace = THREE.SRGBColorSpace; [furMap, furNrm].forEach(t => { t.flipY = false; t.anisotropy = 8; });
-  const furVC = new THREE.MeshPhysicalMaterial({ map:furMap, normalMap:furNrm, normalScale:new THREE.Vector2(1, 1), roughness:.82,
-    sheen:1, sheenColor:new THREE.Color('#ffe2c2'), sheenRoughness:.38, envMapIntensity:.45, specularIntensity:.2 });
+  const furVC = noOrb(new THREE.MeshPhysicalMaterial({ map:furMap, normalMap:furNrm, normalScale:new THREE.Vector2(1, 1), roughness:.82,
+    sheen:1, sheenColor:new THREE.Color('#f4ece6'), sheenRoughness:.38, envMapIntensity:.45, specularIntensity:.2, emissive:'#ffffff', emissiveMap:furMap, emissiveIntensity:.03 }));
   const part = n => new THREE.Mesh(glb(n).geometry, furVC);
 
   // a loaf has no legs: four tucked under the torso unfold when he stands
@@ -1079,7 +1085,7 @@ const cat = await (async () => {
   const body = part('cat_body'); torso.add(body);
   const tailGroup = new THREE.Group(); torso.add(tailGroup); tailGroup.add(part('cat_tail'));
   const headPivot = new THREE.Group(); headPivot.position.copy(glb('cat_headpivot').position); torso.add(headPivot);
-  const pawMat = new THREE.MeshPhysicalMaterial({ color:'#e6cfb4', roughness:.9, sheen:1, sheenColor:new THREE.Color('#fff2e0'), sheenRoughness:.4 });
+  const pawMat = noOrb(new THREE.MeshPhysicalMaterial({ color:'#efe3d8', roughness:.9, sheen:1, sheenColor:new THREE.Color('#fff2e0'), sheenRoughness:.4 }));
   // legs wear his own coat: a patch of the flank's fur, mapped onto a tapered leg (thick at the haunch, thin at the ankle)
   const flank = (() => { const P = body.geometry.attributes.position, U = body.geometry.attributes.uv; let best = 0;
     for (let i = 1; i < P.count; i++) if (Math.abs(P.getX(i)) - Math.abs(P.getY(i) - .04) > Math.abs(P.getX(best)) - Math.abs(P.getY(best) - .04)) best = i;
@@ -1099,16 +1105,42 @@ const cat = await (async () => {
     const node = glb(n), seat = new THREE.Group(); seat.position.copy(node.position); seat.quaternion.copy(node.quaternion); seat.scale.copy(node.scale); headPivot.add(seat);
     const ear = new THREE.Group(); ear.userData.rx0 = 0; seat.add(ear); ear.add(part(n)); return ear;
   });
-  const eyes = ['cat_eye_l', 'cat_eye_r'].map((n, i) => {                       // open eyes, shown when he wakes; shut ones are painted on
-    const eye = new THREE.Group(); eye.position.copy(glb(n).position); eye.position.z += .001; eye.rotation.y = (i ? 1 : -1) * .3; headPivot.add(eye);
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(.0056, 24, 16), new THREE.MeshPhysicalMaterial({ color:'#c99a3a', roughness:.1, clearcoat:1, emissive:'#3a2a08' })); iris.scale.set(1, .8, .5); eye.add(iris);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(.0056, 12, 8), new THREE.MeshBasicMaterial({ color:'#120c06' })); pupil.scale.set(.3, .76, .52); pupil.position.z = .0004; eye.add(pupil);
-    eye.visible = false; return eye;
-  });
-  const nose = glb('cat_nose').position;
-  const whiskers = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([-1, 1].flatMap(s => [0, 1, 2].flatMap(i => [
-    new THREE.Vector3(nose.x + s * .007, nose.y - .006 + i * .0015, nose.z - .006), new THREE.Vector3(nose.x + s * (.042 + i * .004), nose.y - .01 + i * .006, nose.z - .016 - i * .004)]))),
-    new THREE.LineBasicMaterial({ color:'#fff6ea', transparent:true, opacity:.5 }));
+  // his collar: red strap, grey reflective stripe, black tracker holder. ?collar=0 leaves it off
+  const collar = glb('cat_collar') && new THREE.Mesh(glb('cat_collar').geometry, noOrb(new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.72, envMapIntensity:.5 })));
+  if (collar) { collar.visible = Q.get('collar') !== '0'; body.add(collar); }
+  // open eyes, shown only while he's up and about; at rest they are shut, a soft line painted in the fur.
+  // Each is a small patch of his face (cat_look_*) painted here: pale gold iris, soft pupil, thin pink-brown lids, fading into the fur around it.
+  const lookCv = document.createElement('canvas'); lookCv.width = 192; lookCv.height = 128;
+  const lookTex = new THREE.CanvasTexture(lookCv); lookTex.colorSpace = THREE.SRGBColorSpace; lookTex.flipY = false; lookTex.anisotropy = 4;
+  const lookMat = noOrb(new THREE.MeshStandardMaterial({ map:lookTex, transparent:true, depthWrite:false, roughness:.45, emissive:'#ffffff', emissiveMap:lookTex, emissiveIntensity:.06, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2 }));
+  const eyes = ['cat_look_l', 'cat_look_r'].map(n => { const m = new THREE.Mesh(glb(n).geometry, lookMat); m.visible = false; m.renderOrder = 2; headPivot.add(m); return m; });
+  let lookOpen = -1;
+  const look = open => {                                              // 0 shut .. 1 open; lids part from the painted shut line, lower lid staying a little raised (a happy squint)
+    if (Math.abs(open - lookOpen) < .01) return; lookOpen = open; eyes.forEach(m => m.visible = open > .02); if (open <= .02) return;
+    const x = lookCv.getContext('2d'), W = 192, H = 128, o = open; x.clearRect(0, 0, W, H);
+    const s = t => Math.sin(Math.PI * t) ** .75, shut = t => 74 - 11 * (2 * t - 1) ** 2, up = t => shut(t) - 46 * o * s(t), lo = t => shut(t) + 13 * o * s(t);
+    const X = t => 12 + 168 * t, edge = f => { for (let i = 0; i <= 40; i++) x.lineTo(X(f === up ? i / 40 : 1 - i / 40), f(f === up ? i / 40 : 1 - i / 40)); };
+    x.save(); x.beginPath(); x.moveTo(X(0), up(0)); edge(up); edge(lo); x.closePath(); x.clip();
+    const g0 = x.createRadialGradient(96, 58, 4, 96, 58, 86); [[0, '#c0a068'], [.3, '#cbb07c'], [.6, '#d7c89f'], [1, '#d6d0aa']].forEach(([a, c]) => g0.addColorStop(a, c)); x.fillStyle = g0; x.fillRect(0, 0, W, H);
+    x.filter = 'blur(2.5px)'; x.fillStyle = '#1a120c'; x.beginPath(); x.ellipse(96, 58, 18, 27, 0, 0, Math.PI * 2); x.fill(); x.filter = 'none';   // a soft oval pupil
+    const sh = x.createLinearGradient(0, up(.5), 0, up(.5) + 26); sh.addColorStop(0, 'rgba(84,58,40,.55)'); sh.addColorStop(1, 'rgba(84,58,40,0)'); x.fillStyle = sh; x.fillRect(0, 0, W, H);   // shade under the upper lid
+    x.filter = 'blur(2px)'; x.fillStyle = 'rgba(255,255,255,.75)'; x.beginPath(); x.ellipse(78, Math.max(50, up(.4) + 14), 7, 5.5, 0, 0, Math.PI * 2); x.fill(); x.filter = 'none';   // a gentle wet highlight
+    x.restore();
+    x.lineCap = 'round'; x.filter = 'blur(1px)';
+    x.strokeStyle = '#8f5e55'; x.lineWidth = 3.2; x.beginPath(); x.moveTo(X(0), up(0)); edge(up); x.stroke();
+    x.strokeStyle = '#b08a80'; x.lineWidth = 2.2; x.beginPath(); x.moveTo(X(1), lo(1)); edge(lo); x.stroke(); x.filter = 'none';
+    lookMat.opacity = Math.min(1, open * 3); lookTex.needsUpdate = true;
+  };
+  // whiskers: pure white and long, drooping in a soft fan
+  const nose = glb('cat_nose').position, wh = [];
+  const hair = (a, b, lift) => { const m = a.clone().lerp(b, .5).add(lift); let p = a;
+    for (let i = 1; i <= 8; i++) { const s = i / 8, q = a.clone().multiplyScalar((1 - s) ** 2).addScaledVector(m, 2 * s * (1 - s)).addScaledVector(b, s * s); wh.push(p, q); p = q; } };
+  for (const s of [-1, 1]) for (let r = 0; r < 3; r++) for (let k = 0; k < 2; k++) {
+    const h = Math.abs(Math.sin(r * 12.9898 + k * 78.233 + s) * 43758.5453) % 1, L = .034 + .016 * k + .006 * h, e = .08 - r * .2 + (h - .5) * .1;
+    const a = new THREE.Vector3(nose.x + s * (.0062 + k * .002), nose.y - .0045 - r * .0018, nose.z - .0068 - k * .002);
+    hair(a, a.clone().add(new THREE.Vector3(s * Math.cos(e), Math.sin(e) - .15, -.2 - .1 * h).multiplyScalar(L)), new THREE.Vector3(0, .1 * L, .08 * L));
+  }
+  const whiskers = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(wh), new THREE.LineBasicMaterial({ color:'#ffffff', transparent:true, opacity:.32 }));
   headPivot.add(whiskers);
   const lids = [];
   // asleep: chin dipped. awake: head lifts and turns to you.
@@ -1117,9 +1149,11 @@ const cat = await (async () => {
   const shells = [], bodyShells = [];
 
   g.position.set(-.2, DESK_Y + .0012, -.13); g.rotation.y = .75;
+  // a soft reading light over the resume, so his face and his real colour read: he is pale and dusty, and the room's lamps are amber
+  const pin = new THREE.SpotLight('#ffedda', .72, 1.2, .3, .8, 1.5); pin.position.set(0, DESK_Y + .55, .3); pin.target.position.set(-.19, DESK_Y + .05, -.1); scene.add(pin, pin.target);
   shadowAll(g); g.traverse(m => { if (m.userData.fur) m.castShadow = false; });
   const p = addProp({ id:'cat', group:g, kind:'cat', tagKey:'tagCat', anchorY:.13, noLift:true });
-  Object.assign(p, { home:{ pos:g.position.clone(), rot:g.rotation.y }, parts:{ torso, legs, body, bodyShells, headPivot, qSleep, qAwake, lids, eyes, ears, whiskers, tailGroup }, shells, awake:false, wake:0, pet:0, petDir:new THREE.Vector3(), twitch:0 });
+  Object.assign(p, { home:{ pos:g.position.clone(), rot:g.rotation.y }, parts:{ torso, legs, body, bodyShells, headPivot, qSleep, qAwake, lids, eyes, look, ears, whiskers, tailGroup, collar }, shells, awake:false, wake:0, pet:0, petDir:new THREE.Vector3(), twitch:0 });
   return p;
 })();
 
@@ -1261,8 +1295,13 @@ function catMove(now) {
   cat.base.copy(cat.group.position); shadowDirty = 2;
   if (t >= 2.1) { P.torso.position.y = 0; P.torso.rotation.x = 0; P.torso.scale.set(1, 1, 1); P.legs.forEach(l => l.visible = false); cat.group.position.y = cat.home.pos.y; cat.move = null; m.done?.(); }
 }
-function wake() { cat.awake = true; clearTimeout(cat.nap); cat.nap = setTimeout(() => cat.awake = false, 7000); }
-function petTap() { track('pet_cat'); cat.twitch = 1; cat.pet = Math.min(1, cat.pet + .7); cat.lastPet = now0() + 1400; if (!cat.purring) { cat.purring = true; purr(true); } say(L().catPet, 2600); }
+// awake for ms: eyes open, head up and turned to you. Back on the resume it's 3.7 s: the 2.1 s hop, then a short look before he tucks in
+const EARS = { fold:1.22, yaw:1.1 };
+function wake(ms = 7000, shut = false) { cat.shut = shut; cat.awake = true; clearTimeout(cat.nap); cat.nap = setTimeout(() => cat.awake = false, ms); }
+// three quick pets and he turns his head to you, eyes still shut, then settles back
+function noticePets() { const n = now0(); cat.pets = (cat.pets || []).filter(t => n - t < 1600); cat.pets.push(n);
+  if (cat.pets.length >= 3 && !cat.awake && !cat.move && !cat.moved) { cat.pets = []; wake(1600, true); } }
+function petTap() { noticePets(); track('pet_cat'); cat.twitch = 1; cat.pet = Math.min(1, cat.pet + .7); cat.lastPet = now0() + 1400; if (!cat.purring) { cat.purring = true; purr(true); } say(L().catPet, 2600); }
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -1320,7 +1359,7 @@ function openViewer(id) {
 }
 function closeViewer() {
   if (!focused || fly) return;
-  if (current === 'resume' && cat.moved) setTimeout(() => { if (cat.move || focused) return; wake(); say(L().catBack, 2600); hop(cat.home.pos.clone(), cat.home.rot); cat.moved = false; }, 1300); viewer.classList.remove('open'); document.body.classList.remove('viewing');
+  if (current === 'resume' && cat.moved) setTimeout(() => { if (cat.move || focused) return; wake(3700); cat.grump = true; say(L().catBack, 2600); hop(cat.home.pos.clone(), cat.home.rot); cat.moved = false; }, 1300); viewer.classList.remove('open'); document.body.classList.remove('viewing');
   setTimeout(() => { vStage.innerHTML = ''; current = null; }, 300);
   holoState.from = { w:projector.userData.plane.scale.x, h:projector.userData.plane.scale.y }; holoState.to = { w:HOLO.w, h:HOLO.h }; holoState.k = 0;
   look.yaw = look.ty = look.dy = 0; look.pitch = look.tp = look.dp = 0;
@@ -1364,7 +1403,7 @@ addEventListener('pointermove', e => {
     if (down.pet) {                                                                                     // stroking Mui, not turning your head
       const mx = e.clientX - down.lx, my = e.clientY - down.ly; down.lx = e.clientX; down.ly = e.clientY;
       if (down.moved > 6 && Math.hypot(mx, my) > .5) {
-        if (!down.stroked) { down.stroked = true; track('pet_cat'); }
+        if (!down.stroked) { down.stroked = true; noticePets(); track('pet_cat'); }
         const r = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), f = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
         const w = r.multiplyScalar(mx).addScaledVector(f, -my).normalize().applyQuaternion(cat.group.quaternion.clone().invert());
         cat.petDir.lerp(w, .3).normalize(); cat.pet = Math.min(1, cat.pet + Math.hypot(mx, my) * .02); cat.lastPet = now0();
@@ -1485,9 +1524,15 @@ function frame() {
     P.bodyShells.forEach(m => m.scale.set(P.body.scale.x, P.body.scale.y * (1 + m.userData.k * .01 * br), P.body.scale.z));
     cat.shells.forEach(m => m.position.copy(m.userData.base).addScaledVector(cat.petDir, cat.pet * .007 * m.userData.k * m.userData.k));
     P.headPivot.quaternion.slerpQuaternions(P.qSleep, P.qAwake, ease(Math.min(1, cat.wake)));
-    P.lids.forEach(m => m.visible = cat.wake < .5); P.eyes.forEach(m => m.visible = cat.wake >= .5); P.whiskers.material.opacity = .25 + .4 * cat.wake;
+    P.look(cat.shut ? 0 : ease(Math.min(1, cat.wake))); P.whiskers.material.opacity = .32 + .3 * cat.wake;
     cat.twitch = Math.max(0, cat.twitch - dt * 2.5);
     P.ears.forEach((m, i) => m.rotation.x = (m.userData.rx0 ?? -.15) - .4 * cat.pet + (i ? Math.sin(t * 38) * .35 * cat.twitch : 0));
+    // airplane ears: moved off his spot and back, he lands with them flat out sideways for the look he gives you, and lets them up as he tucks in
+    if (!cat.awake) cat.grump = false;
+    const flat = cat.grump && !(cat.move && (cat.move.fixed ?? (now - cat.move.t0) / 1000) < 1.5), was2 = cat.plane || 0;
+    cat.plane = THREE.MathUtils.clamp(was2 + (flat ? dt : -dt) / .25, 0, 1);
+    if (cat.plane !== was2) shadowDirty = 2;
+    const ap = ease(cat.plane); P.ears.forEach((m, i) => { m.rotation.order = 'YXZ'; m.rotation.y = (i ? -1 : 1) * EARS.yaw * ap; m.rotation.x -= EARS.fold * ap; });   // folded back about the base, then swung out to the side
     P.tailGroup.rotation.y = Math.sin(t * .9) * .03 + Math.sin(t * 3.2) * .07 * cat.pet;
     if (cat.pet > .005 || Math.abs(cat.wake - was) > .001) shadowDirty = 2;
   }
@@ -1521,4 +1566,4 @@ scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v o
 renderer.compile(scene, camera);
 requestAnimationFrame(frame);
 requestAnimationFrame(() => requestAnimationFrame(() => boot.classList.add('done')));   // lift the veil once the room has drawn
-if (Q.has('debug')) window.dbg = { renderer, composer, holoShow, holoTex, holoState, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };
+if (Q.has('debug')) window.dbg = { renderer, composer, holoShow, holoTex, holoState, hopTest:() => { hop(new THREE.Vector3(-.34, cat.home.pos.y, -.3), 1.3); cat.move.frozen = true; }, hopAt:t => { if (cat.move) cat.move.fixed = t; }, THREE, camera, cat, EARS, look, scene, props, bPts, bPos, earthMesh, updateBalloons, balloons, get state() { return { focused, fly:!!fly, down } } };

@@ -4,6 +4,7 @@
 # Everything is authored in three.js coordinates (y up, +z toward the viewer) through T();
 # the glTF exporter turns Blender's z-up back into that.
 import bpy, bmesh, math, random, sys, os
+import numpy as np
 from mathutils import Vector, Matrix
 
 random.seed(7)
@@ -83,47 +84,84 @@ def uv(o, scale=1.0):
     activate(o); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=.004); bpy.ops.object.mode_set(mode='OBJECT')
 
-# ------------------------------------------------------------------ fur: baked to a texture, the way game cats do it
+# ------------------------------------------------------------------ fur: painted per texel, then baked with combed strands, the way game cats do it
 def atlas(o, rect):
     uv(o); u0, v0, su, sv = rect
     for l in o.data.uv_layers.active.data: l.uv = (u0 + l.uv[0] * su, v0 + l.uv[1] * sv)
 
+def ss(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)              # smoothstep on arrays, either direction
+def lay(c, colour, t): return c + (np.asarray(colour) - c) * np.clip(t, 0, 1)[:, None]         # paint a colour over c, t per texel
+def vnoise(P, f, seed=0):
+    q = P * f; i = np.floor(q).astype(np.int64); t = q - i; t = t * t * (3 - 2 * t)
+    def h(dx, dy, dz):
+        n = (i[:, 0] + dx) * 73856093 ^ (i[:, 1] + dy) * 19349663 ^ (i[:, 2] + dz) * 83492791 ^ (seed * 2654435761)
+        n = (n ^ (n >> 13)) * 1274126177; return ((n ^ (n >> 16)) & 0xffff) / 65535.
+    def lx(dy, dz): return h(0, dy, dz) * (1 - t[:, 0]) + h(1, dy, dz) * t[:, 0]
+    def ly(dz): return lx(0, dz) * (1 - t[:, 1]) + lx(1, dz) * t[:, 1]
+    return ly(0) * (1 - t[:, 2]) + ly(1) * t[:, 2]
+def fbm(P, f, seed=0): return (vnoise(P, f, seed) + .5 * vnoise(P, f * 2.03, seed + 1) + .25 * vnoise(P, f * 4.1, seed + 2)) / 1.75
+
+DIRS = [Vector(d).normalized() for d in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, -1, 0), (1, 0, 1), (1, 0, -1), (0, 1, 1), (0, 1, -1), (1, 1, 1), (1, 1, -1), (1, -1, 1), (1, -1, -1))]
+def strands(P, N, flow, across, along):
+    """Combed hairs: noise stretched along the way the coat lies (flow, laid onto the surface). Blended from a fan of fixed directions."""
+    f = flow - N * (flow * N).sum(1)[:, None]; f /= np.linalg.norm(f, axis=1)[:, None] + 1e-9
+    h = np.zeros(len(P)); tot = np.zeros(len(P))
+    for i, a in enumerate(DIRS):
+        w = np.abs(f @ np.array(a)) ** 10; on = w > .03
+        b = a.cross(Vector((0, 0, 1)) if abs(a.z) < .9 else Vector((1, 0, 0))).normalized(); c = a.cross(b); Q = P[on]
+        co = np.stack([Q @ np.array(b) * across, Q @ np.array(c) * across, Q @ np.array(a) * along], 1)
+        h[on] += w[on] * (vnoise(co, 1, 20 + i) * .6 + vnoise(co, 2.3, 40 + i) * .4); tot[on] += w[on]
+    return np.clip((h / np.maximum(tot, 1e-6) - .25) / .5, 0, 1)
+
 def bake_fur(parts, name, size=2048):
-    """Coat colours (vertex 'col') times combed fur strands -> albedo; the strands' relief -> tangent normal map."""
+    """parts: (object, atlas rect, painter, hair fineness). painter(P, N) -> (linear rgb, fur amount, lit, flow) for every texel, from its
+    object-space position and normal (three.js axes). Albedo = paint x combed strands x AO (lit lifts the AO off); the strands' relief -> tangent normal map."""
     scene.render.engine = 'CYCLES'; scene.cycles.samples = 4
-    alb = bpy.data.images.new(name + '_albedo', size, size); nrm = bpy.data.images.new(name + '_normal', size, size)
+    new = lambda n, **k: bpy.data.images.new(name + n, size, size, **k)
+    alb, nrm = new('_albedo'), new('_normal'); pos, onr, aux = (new(n, float_buffer=True, is_data=True) for n in ('_p', '_n', '_aux'))
     nrm.colorspace_settings.name = 'Non-Color'
     mat = bpy.data.materials.new('fur'); mat.use_nodes = True; nt = mat.node_tree; N, Lk = nt.nodes, nt.links.new
-    bsdf = N['Principled BSDF']; vc = N.new('ShaderNodeVertexColor'); vc.layer_name = 'col'; tc = N.new('ShaderNodeTexCoord')
-    def noise(scale, detail):       # stretched along the body (blender y = three -z): hairs lie head to tail
-        mp = N.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = scale; Lk(tc.outputs['Object'], mp.inputs['Vector'])
-        nz = N.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 1; nz.inputs['Detail'].default_value = detail; nz.inputs['Roughness'].default_value = .55
-        Lk(mp.outputs['Vector'], nz.inputs['Vector']); return nz.outputs['Fac']
-    def math_(op, a, b, c=None):
-        m = N.new('ShaderNodeMath'); m.operation = op
-        for i, x in enumerate((a, b, c)):
-            if x is None: continue
-            if isinstance(x, (int, float)): m.inputs[i].default_value = x
-            else: Lk(x, m.inputs[i])
-        return m.outputs[0]
-    h = math_('MULTIPLY_ADD', noise((1100, 150, 1100), 1), .55, math_('MULTIPLY', noise((260, 50, 260), 3), .45))
-    mr = N.new('ShaderNodeMapRange'); mr.inputs[1].default_value = .34; mr.inputs[2].default_value = .66; Lk(h, mr.inputs[0]); hc = mr.outputs[0]
-    shade = math_('MULTIPLY_ADD', hc, .46, .7)                      # roots darker, tips lighter
-    mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'; mix.inputs[0].default_value = 1
-    Lk(vc.outputs['Color'], mix.inputs[6]); Lk(shade, mix.inputs[7]); Lk(mix.outputs[2], bsdf.inputs['Base Color'])
-    bump = N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = .8; bump.inputs['Distance'].default_value = .0005
-    Lk(hc, bump.inputs['Height']); Lk(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    bsdf = N['Principled BSDF']; out = N['Material Output']; emi = N.new('ShaderNodeEmission')
+    vc = N.new('ShaderNodeVertexColor'); vc.layer_name = 'col'; tc = N.new('ShaderNodeTexCoord')
+    enc = N.new('ShaderNodeVectorMath'); enc.operation = 'MULTIPLY_ADD'; enc.inputs[1].default_value = (2, 2, 2); enc.inputs[2].default_value = (.5, .5, .5)
+    Lk(tc.outputs['Object'], enc.inputs[0])                          # object position, kept positive for the bake
     img = N.new('ShaderNodeTexImage'); N.active = img
     bpy.ops.object.select_all(action='DESELECT')
-    for o, rect in parts: atlas(o, rect); o.data.materials.clear(); o.data.materials.append(mat)
+    for o, rect, *_ in parts: atlas(o, rect); o.data.materials.clear(); o.data.materials.append(mat)
     bpy.ops.object.select_all(action='DESELECT')
-    for o, _ in parts: o.select_set(True)
+    for o, *_ in parts: o.select_set(True)
     bpy.context.view_layer.objects.active = parts[0][0]
-    img.image = alb; bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, target='IMAGE_TEXTURES', margin=8, use_clear=True)
-    img.image = nrm; bpy.ops.object.bake(type='NORMAL', normal_space='TANGENT', target='IMAGE_TEXTURES', margin=8, use_clear=True)
+    def bake(image, kind, src=None, **kw):
+        img.image = image
+        if src: Lk(src, emi.inputs['Color'])
+        Lk((emi if src else bsdf).outputs[0], out.inputs['Surface'])
+        bpy.ops.object.bake(type=kind, target='IMAGE_TEXTURES', margin=0, use_clear=True, **kw)
+    bake(pos, 'EMIT', enc.outputs[0]); bake(aux, 'EMIT', vc.outputs['Color']); bake(onr, 'NORMAL', normal_space='OBJECT')
+    def px(im): a = np.empty(size * size * 4, np.float32); im.pixels.foreach_get(a); return a.reshape(size, size, 4)
+    Pm, Nm, Am = px(pos), px(onr), px(aux); rgba = np.ones((size, size, 4), np.float32); cover = np.zeros((size, size), bool); height = np.zeros((size, size), np.float32)
+    for o, (u0, v0, su, sv), painter, fine in parts:
+        sl = np.s_[round(v0 * size):round((v0 + sv) * size), round(u0 * size):round((u0 + su) * size)]
+        got = Pm[sl][..., :3].reshape(-1, 3).sum(1) > 0
+        p = (Pm[sl][..., :3].reshape(-1, 3)[got].astype(np.float64) - .5) / 2; n = Nm[sl][..., :3].reshape(-1, 3)[got].astype(np.float64) * 2 - 1
+        P, Nn = np.stack([p[:, 0], p[:, 2], -p[:, 1]], 1), np.stack([n[:, 0], n[:, 2], -n[:, 1]], 1)
+        rgb, fur, lit, flow = painter(P, Nn); ao = Am[sl][..., 0].reshape(-1)[got]
+        hair = strands(P, Nn, flow, *fine) * fur; clump = 1 + (fbm(P, 90, 17) - .5) * .1 * fur    # roots darker, tips lighter, in soft clumps
+        rgb = np.clip(rgb * ((1 + hair * .2 - .08 * fur) * clump * (ao + (1 - ao) * lit))[:, None], 0, 1)
+        full = np.tile(rgb.mean(0), (len(got), 1)); full[got] = np.where(rgb <= .0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - .055)   # gutters take the part's average, so mipmaps don't bleed
+        rgba[sl][..., :3] = full.reshape(rgba[sl].shape[0], -1, 3); cover[sl] = got.reshape(cover[sl].shape)
+        hh = np.zeros(len(got), np.float32); hh[got] = hair; height[sl] = hh.reshape(cover[sl].shape)
+    for _ in range(16):                                                              # and the islands grow a margin into them, so seams don't show
+        tot = np.zeros((size, size, 4), np.float32); cnt = np.zeros((size, size), np.float32); both = np.dstack([rgba[..., :3], height])
+        for ax, d in ((0, 1), (0, -1), (1, 1), (1, -1)): c = np.roll(cover, d, ax); tot += np.roll(both, d, ax) * c[..., None]; cnt += c
+        grow = ~cover & (cnt > 0); rgba[grow, :3] = tot[grow, :3] / cnt[grow][:, None]; height[grow] = tot[grow, 3] / cnt[grow]; cover |= grow
+    alb.pixels.foreach_set(rgba.ravel())
+    k = .7; nx = -(np.roll(height, -1, 1) - np.roll(height, 1, 1)) * k * cover; ny = -(np.roll(height, -1, 0) - np.roll(height, 1, 0)) * k * cover   # relief of the hairs
+    l = np.sqrt(nx * nx + ny * ny + 1); nrm.pixels.foreach_set(np.dstack([nx / l * .5 + .5, ny / l * .5 + .5, 1 / l * .5 + .5, np.ones_like(l)]).astype(np.float32).ravel())
     for im, kind in ((alb, 'albedo'), (nrm, 'normal')):
         png = '/tmp/%s_%s.png' % (name, kind); im.filepath_raw = png; im.file_format = 'PNG'; im.save()
-        os.system('magick %s %s -quality %d %s' % (png, '' if kind == 'albedo' else '-resize 50%', 82 if kind == 'albedo' else 88, os.path.join(ROOT, '%s_%s.webp' % (name, kind))))
+        web = os.path.join(ROOT, '%s_%s' % (name, kind))
+        if kind == 'albedo': os.system('magick %s -quality 82 %s.webp && magick %s -resize 50%% -quality 82 %s_1k.webp' % (png, web, png, web))   # _1k is for phones
+        else: os.system('magick %s -resize 50%% -quality 88 %s.webp' % (png, web))
 
 # ------------------------------------------------------------------ Mui
 def build_cat():
@@ -210,7 +248,9 @@ def build_cat():
 
 
 
-# ------------------------------------------------------------------ Mui, loafing (his birthday-candle pose): head up, eyes shut, paws tucked, tail along his side
+# ------------------------------------------------------------------ Mui, loafing (his birthday-candle pose): head up, paws tucked, tail along his side
+# Li Hing Mui is a pale, dusty apricot-cream tabby: nearly unmarked body, a soft pencil-stripe M, salmon nose with one freckle,
+# white toes, a white throat patch and a pale tail tip. Colours are his measured ones; nothing here is brighter than S 35%.
 def catmull(pts, n):
     out = []
     for i in range(n + 1):
@@ -220,11 +260,17 @@ def catmull(pts, n):
     return out
 
 PIVOT = (0, .095, .075)          # the neck joint the head turns around (cat-local)
-EYES = [(-.0165, .02, .047), (.0165, .02, .047)]
-NOSE = (0, .006, .057)
-HS = .72                       # head built at a comfortable working size, then scaled to the body
+HS = .78                         # head built at a comfortable working size, then scaled to the body
+EYES = [(-.0205, .0215, .047), (.0205, .0215, .047)]   # where the eyes sit on the face (z is found on the mesh)
+COAT = { k:np.array(srgb(v)) for k, v in dict(ground='#c5a88f', tip='#e6d6c8', stripe='#b8937a', M='#b38c6a', deep='#9d7b68', belly='#ead9cb', muzzle='#f1e8e0',
+    white='#f7ebe2', lid='#9e675e', nose='#b9786c', nostril='#8b3f3c', freckle='#7a4a45', ear='#cfa9a3', bridge='#bfa795', mouth='#a48488', fleck='#5e463e').items() }
+
+def bvh(o):
+    from mathutils.bvhtree import BVHTree
+    bm = bmesh.new(); bm.from_mesh(o.data); t = BVHTree.FromBMesh(bm); bm.free(); return t
 
 def build_cat2():
+    K = COAT
     balls = []
     for z in (-.075, -.045, -.015, .015, .04): balls.append((T(0, .046, z), .085))                     # torso
     for sx in (-1, 1):
@@ -246,65 +292,179 @@ def build_cat2():
         if v.co.z < .0015: v.co.z = .0015
     mod(tail, 'SMOOTH', factor=.5, iterations=4)
 
-    hb = [(T(0, .026, .008), .072), (T(0, .036, -.006), .06)]                                          # cranium
+    # a round, broad head: full cheeks with a little fluff, a real muzzle, a soft brow over shallow eye hollows
+    hb = [(T(0, .026, .008), .072), (T(0, .031, -.006), .06)]                                          # cranium
     for sx in (-1, 1):
-        hb += [(T(sx * .024, .008, .02), .046),                                                         # cheeks
-               (T(sx * .0095, -.002, .045), .024),                                                      # whisker pads
-               (T(sx * .015, .031, .034), .026),                                                        # brow
-               (T(sx * .0165, .02, .052), -.014)]                                                       # eye sockets
-    hb += [(T(0, -.011, .04), .022), (T(0, .011, .05), .018), (T(0, .004, .056), .011)]                # chin, nose bridge, nose
+        hb += [(T(sx * .02, .028, .0), .054),                                                           # temples: wider than tall
+               (T(sx * .0285, .007, .016), .05),                                                        # cheeks
+               (T(sx * .034, .0, .008), .036),                                                          # cheek fluff
+               (T(sx * .0105, -.006, .049), .028),                                                      # whisker pads
+               (T(sx * .016, .032, .0345), .026)]                                                       # brow
+    hb += [(T(0, -.0145, .042), .023), (T(0, .009, .053), .019), (T(0, .0005, .0605), .011), (T(0, -.011, .046), .021)]   # chin, nose bridge, nose, and no cleft between the pads and chin
     head = metaball('cat_head', hb, res=.0012)
     mod(head, 'SMOOTH', factor=.4, iterations=3)
+    for v in head.data.vertices:                                                                        # a flat-topped skull
+        if v.co.z > EYES[0][1]: v.co.z = EYES[0][1] + (v.co.z - EYES[0][1]) * .9
+    tree = bvh(head); sockets = [tree.ray_cast(T(ex, ey, .2), T(0, 0, -1))[0] for ex, ey, ez in EYES]
+    for v in head.data.vertices:                                                                        # the eyes sit in the head, not on it
+        for s in sockets: v.co.y += .0013 * math.exp(-((v.co - s).length / .0085) ** 2)
+    sockets = [Vector(F(s)) for s in sockets]
 
-    ears = []
+    ears = []; EH, EW = .058, .03
     for side in (-1, 1):
         bm = bmesh.new(); S, Tn = 10, 8; grid = []
         for i in range(S + 1):
             sv = i / S; row = []
             for j in range(Tn + 1):
-                tv = j / Tn * 2 - 1; w = .025 * (1 - sv) ** .8 + .0015
-                row.append(bm.verts.new(T(tv * w, sv * .05, -.009 * (1 - tv * tv) * (1 - sv * .5) + .004 * sv)))
+                tv = j / Tn * 2 - 1; w = EW * (1 - sv ** 1.6) ** .9 + .0015                             # broad base, sides bowed out, tip a little rounded
+                row.append(bm.verts.new(T(tv * w, sv * EH, -.009 * (1 - tv * tv) * (1 - sv * .5) + .004 * sv)))
             grid.append(row)
         for i in range(S):
             for j in range(Tn): bm.faces.new((grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]))
         ear = obj_from_bm(bm, 'ear'); mod(ear, 'SOLIDIFY', thickness=.0028, offset=0); mod(ear, 'SUBSURF', levels=2)
-        def coatEar(p, n): return mix(srgb('#e3bd94'), srgb('#d99c92'), sstep(.1, .7, n.z) * sstep(.006, .022, p.y) * sstep(.024, .012, abs(p.x) + p.y * .3) * .9)
-        paint(ear, coatEar)
-        ear.matrix_world = Matrix.Translation(T(side * .027, .044, -.004)) @ Matrix.Rotation(-side * .36, 4, T(0, 0, 1)) @ Matrix.Rotation(-.12, 4, T(1, 0, 0))
+        ear.matrix_world = Matrix.Translation(T(side * .031, .039, .001)) @ Matrix.Rotation(-side * .33, 4, T(0, 0, 1)) @ Matrix.Rotation(-.12, 4, T(1, 0, 0))
         ears.append(ear)
 
-    apricot, saddle, cream, stripe, pink, lid = srgb('#ebc7a0'), srgb('#d6a678'), srgb('#f1dcc0'), srgb('#a9653a'), srgb('#d48f86'), srgb('#4e3224')
-    def coatBody(p, n):
-        c = mix(apricot, saddle, sstep(.3, .95, n.y) * .55)
-        side = sstep(.1, .5, abs(n.x)) + sstep(.5, .9, n.y)
-        c = mix(c, stripe, sstep(.45, .95, math.sin(p.z * 105 + math.sin(p.y * 50) * .9)) * min(1, side) * .8)
-        c = mix(c, stripe, sstep(.8, .97, n.y) * sstep(.5, .9, math.sin(p.z * 70)) * .5)                  # darker along the spine
-        c = mix(c, cream, max(sstep(-.15, -.55, n.y), sstep(.045, .075, p.z) * sstep(.075, .03, p.y), sstep(.088, .1, p.z) * sstep(.035, .02, p.y)))   # cream chest and mittens
-        return c
-    paint(body, coatBody)
-    def coatTail(p, n):
-        c = mix(apricot, saddle, sstep(.2, .9, n.y) * .4)
-        return mix(c, stripe, sstep(.45, .95, math.sin((p.z + p.x * .6) * 130)) * .85)
-    paint(tail, coatTail)
-    def coatHead(p, n):
-        c = mix(apricot, saddle, sstep(.4, 1, n.y) * .35)
-        if p.y > .028 and p.z > .0 and abs(p.x) < .02: c = mix(c, stripe, sstep(.5, .95, math.sin(p.x * 780 + 1.6)) * .85)       # the forehead M
-        if abs(p.x) > .022 and p.z > .015: c = mix(c, stripe, sstep(.6, .95, math.sin(p.y * 600)) * .6)                           # cheek lines
-        c = mix(c, cream, sstep(.032, .048, p.z) * sstep(.014, .0, p.y) + sstep(-.006, -.018, p.y) * .7)                          # muzzle, chin
-        for ex, ey, ez in EYES:                                                                                                      # shut eyes: a soft dark crescent
-            dx = p.x - ex
-            if abs(dx) < .0095 and p.z > .035 and abs(p.y - (ey - .0015 + 22 * dx * dx)) < .0011: c = mix(c, lid, .9)
-        if (p - Vector(NOSE)).length < .0068 and n.z > .3: c = mix(c, pink, .9)
-        return c
-    paint(head, coatHead)
+    tree = bvh(head); nose = Vector(F(tree.ray_cast(T(0, .001, .2), T(0, 0, -1))[0]))
+    # his open eyes: a small almond of surface laid over each socket, which scene.js paints (iris, lids) and fades in when he wakes.
+    # u runs from the inner corner out, v from the top down, so one painting serves both eyes
+    looks = []
+    tree = bvh(head)
+    for sx, (ex, ey, ez) in zip((-1, 1), EYES):
+        bm = bmesh.new(); uvl = bm.loops.layers.uv.new(); A, B = 14, 10; grid = []
+        for j in range(B + 1):
+            row = []
+            for i in range(A + 1):
+                hit, nrm, *_ = tree.ray_cast(T(ex + (i / A * 2 - 1) * .0122, ey + (1 - j / B * 2) * .0088, .2), T(0, 0, -1)); row.append(bm.verts.new(hit + nrm * .0005))
+            grid.append(row)
+        for j in range(B):
+            for i in range(A):
+                f = bm.faces.new((grid[j][i], grid[j + 1][i], grid[j + 1][i + 1], grid[j][i + 1]))
+                for l, (di, dj) in zip(f.loops, ((0, 0), (0, 1), (1, 1), (1, 0))): u = (i + di) / A; l[uvl].uv = (1 - u if sx < 0 else u, 1 - (j + dj) / B)
+        o = obj_from_bm(bm, 'look'); activate(o); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode='OBJECT')
+        for v in o.data.vertices: v.co *= HS
+        looks.append(o)
+
+    # ---- the coat, painted per texel
+    def coatBody(P, N):
+        x, y, z = P.T; nx, ny, nz = N.T; ax = np.abs(x)
+        c = np.tile(K['ground'], (len(P), 1))
+        c = lay(c, K['stripe'], ss(.55, 1, ny) * .3)                                                      # a slightly deeper saddle along the spine
+        c = lay(c, K['belly'], np.maximum(ss(-.05, -.6, ny) * .9, ss(.06, .1, z) * ss(.09, .03, y) * .8))   # chest and underside one step paler
+        # faint mackerel stripes: thin, broken, clearest behind the shoulder and over the haunch, gone on the mid-back
+        u = z * 95 + (fbm(P, 30, 1) - .5) * 6 - y * 12
+        clear = .4 + .6 * np.maximum(np.exp(-((z - .012) / .03) ** 2), np.exp(-((z + .07) / .035) ** 2))
+        c = lay(c, K['stripe'], ss(.5, .92, np.sin(u)) * ss(.3, .55, vnoise(P, 38, 2)) * ss(.15, .6, np.abs(nx)) * (1 - .75 * ss(.6, .92, ny)) * clear * ss(.095, .07, z))
+        # white toes: short mittens that stop at the knuckles
+        mitt = ss(.1, .11, z) * ss(.042, .03, y); c = lay(c, K['white'], mitt)
+        toes = sum(np.exp(-((ax - .023 - k) / .0009) ** 2) for k in (-.0065, 0, .0065)); c = lay(c, K['stripe'], toes * mitt * ss(.108, .116, z) * ss(.004, .012, y) * .45)
+        # the white throat patch, with a thin trail down the chest
+        front = ss(.0, .35, nz); edge = ax + (fbm(P, 160, 3) - .5) * .006
+        c = lay(c, K['white'], np.maximum(ss(.013, .007, edge) * ss(.047, .056, y) * ss(.094, .078, y), ss(.0045, .0015, edge) * ss(.022, .04, y) * ss(.085, .06, y) * .8) * front)
+        return c, np.ones(len(P)), 0, np.array((0, -.35, -1.)) + N * 0
+    tp2 = np.array([tuple(p) for p in catmull(path, 240)])
+    def coatTail(P, N):
+        t = np.concatenate([np.argmin(((P[i:i + 20000, None, :] - tp2[None]) ** 2).sum(2), 1) for i in range(0, len(P), 20000)]) / 240   # how far along the tail
+        c = lay(np.tile(K['ground'], (len(P), 1)), K['stripe'], ss(.2, .9, N[:, 1]) * .45)               # a little deeper on top
+        c = lay(c, K['stripe'], ss(.45, .9, np.sin(t * 2 * math.pi * 7.5 + (fbm(P, 60, 5) - .5) * 2)) * ss(.08, .25, t) * .55)   # 6-8 narrow rings that barely show
+        i = np.clip((t * 240).astype(int), 1, 239); return lay(c, K['white'], ss(.87, .95, t) * .9), np.ones(len(P)), 0, tp2[i + 1] - tp2[i - 1]                                  # pale tip
+    def coatHead(P, N):
+        q = P / HS; x, y, z = q.T; nx, ny, nz = N.T; ax = np.abs(x); fur = np.ones(len(P)); lit = np.zeros(len(P)); ey = EYES[0][1]; n1 = fbm(q, 220, 7) - .5
+        c = np.tile(K['ground'], (len(P), 1))
+        c = lay(c, K['stripe'], ss(.5, 1, ny) * ss(.0, -.03, z) * .25)
+        c = lay(c, K['belly'], ss(-.004, -.022, y) * .6)                                                  # jowl and throat paler
+        # forehead M: soft tan pencil stripes on cream, the outer pair bending out over the eyes, running back over the crown and fading at the nape
+        brow = ss(ey + .007, ey + .014, y) * (ss(-.006, .01, z) + ss(.01, -.006, z)); fade = ss(-.05, -.012, z); xw = ax + n1 * .0022
+        c = lay(c, K['tip'], ss(.03, .016, ax) * brow * fade * .1)
+        inner = np.exp(-((xw - .0048 * (.55 + .45 * ss(ey + .004, ey + .024, y))) / .0024) ** 2)
+        outer = np.exp(-((xw - .0138 - .008 * ss(ey + .02, ey + .008, y) ** 1.5 * ss(-.004, .012, z)) / .0023) ** 2)
+        c = lay(c, K['M'], np.maximum(inner, outer * ss(ey + .011, ey + .021, y)) * brow * fade * (.5 + .3 * (vnoise(q, 300, 8) - .5)))
+        # one soft line from the outer eye corner back toward the ear, a fainter one across the cheek
+        side = ss(.03, .036, ax) * ss(-.03, -.005, z)
+        for y0, slope, amt in ((ey + .002, .35, .4), (ey - .009, .0, .2)):
+            c = lay(c, K['M'], np.exp(-((y - y0 - slope * (ax - .03) + n1 * .002) / .0018) ** 2) * side * amt)
+        # eyes shut: a soft pink-brown line curving in pale fur, never black. (Open, scene.js lays the cat_look patches over them.)
+        for s in sockets:
+            dx = x - s[0]; de = np.linalg.norm(q - np.array(s), axis=1); lit = np.maximum(lit, ss(.02, .01, de))
+            c = lay(c, K['tip'], ss(.016, .007, de) * .55)
+            c = lay(c, K['lid'], np.exp(-((y - (s[1] - .0014 + 13 * dx * dx)) / .001) ** 2) * ss(.0105, .008, np.abs(dx)) * ss(.014, .012, de) * .9)
+        # muzzle: off-white pads, lips and chin
+        ny0 = nose[1]; pad = ss(1.2, .7, np.sqrt((x / .022) ** 2 + ((y - ny0 + .009) / .0155) ** 2)) * ss(.015, .03, z)
+        c = lay(c, K['muzzle'], np.maximum(pad, ss(ny0 - .012, ny0 - .02, y) * ss(.0, .02, z) * .9)); fur *= 1 - .3 * pad
+        c = lay(c, K['bridge'], ss(.0065, .003, ax) * ss(ny0 + .0035, ny0 + .007, y) * ss(ny0 + .021, ny0 + .011, y) * ss(.03, .04, z) * .5)   # greyer tan patch on the bridge
+        for r in range(4):                                                                                # rows of tiny follicle dots on the whisker pads
+            yy = ny0 - .0032 - r * .0026; dx = np.mod(ax - .0045 - (r % 2) * .0015 + .0016, .0032) - .0016
+            c = lay(c, K['stripe'], np.exp(-(dx ** 2 + (y - yy - .12 * (ax - .004)) ** 2) / .00042 ** 2) * ss(.0035, .005, ax) * ss(.02, .016, ax) * ss(.03, .04, z) * .45)
+        dy = y - ny0; ym = -.0084                                                                         # mouth: a short philtrum and a small soft curl each side
+        line = np.maximum(np.exp(-(x / .0006) ** 2) * ss(ym - .0003, ym + .001, dy) * ss(-.0025, -.004, dy),
+                          np.exp(-((dy - ym + .0011 * np.sin(np.clip(ax / .0095, 0, 1) * math.pi)) / .0007) ** 2) * ss(.0095, .006, ax))
+        c = lay(c, K['mouth'], line * ss(.03, .038, z) * .42)
+        # nose leather: a small rounded triangle of dusty salmon, darker toward the nostrils, one small freckle near the top
+        w = .0064 * np.clip((dy + .004) / .0072, 0, 1) ** .6
+        leather = ss(w + .0004, w - .0004, ax) * ss(.0042, .0032, dy + ax * ax * 55) * ss(-.0041, -.0034, dy) * ss(nose[2] - .014, nose[2] - .009, z)
+        nc = np.tile(K['nose'], (len(P), 1)) * (1 + (vnoise(q, 2600, 12) - .5) * .14)[:, None]            # finely pebbled
+        nc = lay(nc, K['nostril'], np.maximum(ss(.0005, -.004, dy) * .45, np.exp(-(x / .00055) ** 2) * ss(.0012, -.0018, dy) * .7))
+        nc = lay(nc, K['nostril'] * .6, np.exp(-(((ax - .0034) / .0017) ** 2 + ((dy + .001 + .25 * (ax - .0034)) / .0009) ** 2)) * .7)   # nostrils
+        nc = lay(nc, K['freckle'], ss(.00085, .00055, np.hypot(x + .0007, dy - .0022)) * .9)
+        c = c + (nc - c) * leather[:, None]; fur *= 1 - leather
+        return c, fur, lit, q - np.array((0, ny0, nose[2] + .012))        # the face's fur runs away from the nose
+    def coatEar(side):
+        def paint(P, N):
+            x, y, z = P.T; sv = y / EH; tv = x / (EW * (1 - np.clip(sv, 0, 1) ** 1.6) ** .9 + .0015); inside = ss(-.1, .4, N[:, 2])
+            c = np.tile(K['ground'], (len(P), 1))
+            c = lay(c, K['ear'], inside * ss(1.02, .7, np.abs(tv)) * ss(1.0, .82, sv))                    # pale dusty pink skin
+            c = lay(c, K['deep'] * .5 + K['ear'] * .5, inside * ss(.45, .05, sv) * ss(.9, .3, np.abs(tv)) * .6)   # deeper into the ear
+            m = -side * tv; hair = ss(.42, .7, vnoise(np.stack([x * 1500 + y * 500 * side, y * 110, z * 50], 1), 1, 13))   # sparse white furnishings from the inner edge
+            c = lay(c, K['white'], inside * hair * ss(-.5, .7, m) * ss(.95, .25, sv) * .75)
+            return c, 1 - .7 * inside, 0, np.array((0, 1., 0)) + N * 0
+        return paint
+
+    def white(o): paint(o, lambda p, n: (1, 1, 1))
+    for o in (body, tail, head, *ears, *looks): white(o)                    # 'col' carries only the AO; the coat is painted in bake_fur
     for v in head.data.vertices: v.co *= HS
     for e in ears: e.matrix_world = Matrix.Scale(HS, 4) @ e.matrix_world
-    bake_ao([body, tail]); bake_ao([head], ground=False, strength=.6)
+    bake_ao([body, tail], strength=.6); head.location.z += 1; bake_ao([head], ground=False, strength=.35); head.location.z -= 1   # the head is modelled at the origin, inside the body: lift it clear for its own AO
     finish(body, 'cat_body', 16000); finish(tail, 'cat_tail', 5000); finish(head, 'cat_head', 12000)
     for side, e in zip((-1, 1), ears): finish(e, 'cat_ear_l' if side < 0 else 'cat_ear_r')
-    bake_fur([(body, (0, 0, .6, .6)), (head, (.6, 0, .4, .4)), (tail, (.6, .4, .4, .4)), (ears[0], (0, .6, .2, .2)), (ears[1], (.2, .6, .2, .2))], 'cat')
-    for name, at in [('cat_headpivot', PIVOT), ('cat_eye_l', EYES[0]), ('cat_eye_r', EYES[1]), ('cat_nose', NOSE)]:
-        e = link(bpy.data.objects.new(name, None)); e.location = T(*at) * (1 if name == 'cat_headpivot' else HS); made.append(e)
+    bake_fur([(body, (0, 0, .5, .5), coatBody, (1300, 110)), (head, (.5, 0, .5, .5), coatHead, (2200, 260)), (tail, (0, .5, .3, .3), coatTail, (1300, 110)),
+              (ears[0], (.3, .5, .2, .2), coatEar(-1), (1700, 300)), (ears[1], (.5, .5, .2, .2), coatEar(1), (1700, 300))], 'cat')
+    build_collar(body)
+    for sx, o in zip((-1, 1), looks): finish(o, 'cat_look_l' if sx < 0 else 'cat_look_r')
+    for name, at in [('cat_headpivot', PIVOT), ('cat_eye_l', sockets[0] * HS), ('cat_eye_r', sockets[1] * HS), ('cat_nose', nose * HS)]:
+        e = link(bpy.data.objects.new(name, None)); e.location = T(*at); made.append(e)
+
+def build_collar(body):
+    """His collar: a narrow red strap with a grey reflective stripe, and the round black tracker holder at his throat. Its own part, so the page can leave it off."""
+    tree = bvh(body); C = T(0, .09, .066); axis = T(0, .78, .62).normalized(); u = T(1, 0, 0); v = axis.cross(u).normalized()
+    n = 72; rad = []
+    for i in range(n):
+        d = u * math.cos(i / n * 2 * math.pi) + v * math.sin(i / n * 2 * math.pi)
+        hit = tree.ray_cast(C + d * .3, -d)[0]; rad.append((hit - C).length if hit else .03)
+    rad = [sum(rad[(i + k) % n] for k in range(-3, 4)) / 7 for i in range(n)]
+    print('collar radii', min(rad), max(rad), 'front', F(C + (u * 0 + v * -1) * rad[n * 3 // 4]), F(C + v * rad[n // 4]))
+    bm = bmesh.new(); HW, TH = .0036, .0011; prof = [(-1, 0), (-.36, 1), (-.3, 1), (.3, 1), (.36, 1), (1, 0)]; rings = []
+    for i in range(n):
+        d = u * math.cos(i / n * 2 * math.pi) + v * math.sin(i / n * 2 * math.pi); base = C + d * (rad[i] + .0006)
+        rings.append([bm.verts.new(base + axis * (w * HW) + d * (TH * (.6 + .4 * k))) for w, k in prof] + [bm.verts.new(base + axis * (w * HW)) for w, k in reversed(prof)])
+    m = len(rings[0])
+    for i in range(n):
+        a, b = rings[i], rings[(i + 1) % n]
+        for j in range(m): bm.faces.new((a[j], a[(j + 1) % m], b[(j + 1) % m], b[j]))
+    strap = obj_from_bm(bm, 'cat_collar')
+    activate(strap); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode='OBJECT')
+    red, grey, black = srgb('#b0182f'), srgb('#a0a0a8'), srgb('#13151c'); Cv, Av = Vector(F(C)), Vector(F(axis))
+    paint(strap, lambda p, nn: grey if abs((p - Cv).dot(Av)) < HW * .33 else red)
+    # the tracker holder: a 4 cm matte silicone puck (2.4 cm at his scale), a touch toward his right, where it tends to sit
+    ang = -math.pi / 2 - .3; d = u * math.cos(ang) + v * math.sin(ang); i0 = round(ang / (2 * math.pi) * n) % n
+    bpy.ops.mesh.primitive_cylinder_add(vertices=40, radius=.0108, depth=.0052, location=(0, 0, 0)); puck = bpy.context.active_object
+    bmp = bmesh.new(); bmp.from_mesh(puck.data)
+    top = [f for f in bmp.faces if f.normal.z > .9][0]; r = bmesh.ops.inset_region(bmp, faces=[top], thickness=.0028); bmesh.ops.translate(bmp, verts=top.verts, vec=(0, 0, -.0009))
+    bmp.to_mesh(puck.data); bmp.free(); mod(puck, 'BEVEL', width=.0012, segments=3, limit_method='ANGLE')
+    puck.matrix_world = Matrix.Translation(C + d * (rad[i0] + .0006 + .0022)) @ d.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+    activate(puck); bpy.ops.object.transform_apply(location=True, rotation=True); paint(puck, lambda p, nn: black)
+    bpy.ops.object.select_all(action='DESELECT'); puck.select_set(True); strap.select_set(True); bpy.context.view_layer.objects.active = strap; bpy.ops.object.join()
+    mod(strap, 'EDGE_SPLIT', split_angle=.6)
+    finish(strap, 'cat_collar')
 
 # ------------------------------------------------------------------ the crane: a real crane's planes, not a doodle
 def build_crane():
@@ -786,11 +946,17 @@ if PREVIEW:
         if o.data: o.data.materials.clear(); o.data.materials.append(mat)
     bpy.ops.mesh.primitive_plane_add(size=2); g = bpy.context.active_object
     gm = bpy.data.materials.new('g'); gm.use_nodes = True; gm.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (.12, .06, .03, 1); g.data.materials.append(gm)
-    head = bpy.data.objects.get('cat_head'); pv = bpy.data.objects.get('cat_headpivot')
+    head = bpy.data.objects.get('cat_head'); pv = bpy.data.objects.get('cat_headpivot'); fur = bpy.data.images.get('cat_albedo')
     if head and pv:
         head.location = pv.location
         for e in ('cat_ear_l', 'cat_ear_r'): bpy.data.objects[e].location += pv.location
         head = None
+    if fur and pv:   # the cat wears his baked coat (eyes shut, as painted; the open-eye patches are left out)
+        fm = bpy.data.materials.new('furpv'); fm.use_nodes = True; ti = fm.node_tree.nodes.new('ShaderNodeTexImage'); ti.image = fur
+        fm.node_tree.links.new(ti.outputs['Color'], fm.node_tree.nodes['Principled BSDF'].inputs['Base Color']); fm.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = .85
+        for n in ('cat_body', 'cat_head', 'cat_tail', 'cat_ear_l', 'cat_ear_r'): bpy.data.objects[n].data.materials.clear(); bpy.data.objects[n].data.materials.append(fm)
+        for n in ('cat_look_l', 'cat_look_r'): bpy.data.objects[n].hide_render = True
+        bpy.data.objects['cat_collar'].location = (0, 0, 0)
     if head:   # same pose as the page: at the end of the curl, rolled down into the paws
         import mathutils
         C = Matrix(((1, 0, 0), (0, 0, -1), (0, 1, 0)))
@@ -803,6 +969,10 @@ if PREVIEW:
     sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')); link(sun); sun.data.energy = 3; sun.rotation_euler = (.7, .2, .6)
     w = bpy.data.worlds.new('w'); scene.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs['Strength'].default_value = .6
     scene.render.filepath = PREVIEW; bpy.ops.render.render(write_still=True)
+    if fur and pv:   # and two looks at his face
+        for tag, at, lens in (('_face', (.16, .2, .34), 110), ('_front', (0, .14, .5), 150), ('_side', (.5, .12, .06), 70), ('_top', (.05, .6, .1), 70)):
+            cam.location = T(*at); cam.rotation_euler = (T(0, .105 if lens > 100 else .06, .07 if lens > 100 else 0) - cam.location).to_track_quat('-Z', 'Y').to_euler(); cam.data.lens = lens
+            scene.render.filepath = PREVIEW.replace('.png', tag + '.png'); bpy.ops.render.render(write_still=True)
 else:
     bpy.ops.object.select_all(action='DESELECT')
     for o in made:
