@@ -1,6 +1,4 @@
-// glitch's orb, cut down for the desk: the shader from github.com/dragland/glitch (plugin/orb.glsl)
-// without the subagent moons, tool ticks, context tide and pill, and a small driver in place of
-// plugin/orb.mjs. Patterns, palettes, motions and the beep synth are Beep Jev's (Yohei Nakajima).
+// glitch's orb shader, from github.com/dragland/glitch (plugin/orb.glsl), with a small driver in place of plugin/orb.mjs. Patterns, palettes, motions and the beep synth: Beep Jev (Yohei Nakajima).
 import * as THREE from 'three';
 
 const FRAG = /* glsl */`
@@ -113,7 +111,7 @@ const PALETTES = {
 };
 const PATTERNS = { rings:0, checker:1, waves:2, dots:3, stripes:4, noise:5, fine:6 };
 const MOTION = { breathe:4, orbit:4, wobble:2, bounce:1, still:1 };
-// glitch's fallback reactions (config/reactions.json), played as a loop: it idles at the desk, now and then works
+// glitch's fallback reactions (config/reactions.json)
 const LOOP = [
   { s:7, palette:'electric', pattern:'rings', motion:'breathe', energy:.5 },
   { s:5, palette:'ocean', pattern:'dots', motion:'breathe', energy:.35, work:1 },
@@ -161,7 +159,7 @@ export function glitchOrb(worldSize) {
   }
   const ping = () => { let o = 0; for (let i = 1; i < 4; i++) if (S.pingAt[i] < S.pingAt[o]) o = i; S.pingAt[o] = S.clock; };
 
-  // hovered: it turns to you and says hello. target: where the eye should look, in [-1,1] of the orb's view
+  // target: where the eye looks, in [-1,1] of the orb's view
   function step(dt, { target, hovered, pxPerItem }) {
     dt = Math.min(dt, .1); const c = (S.clock += dt);
     if (hovered && S.hello < 0) { S.hello = c; apply(HELLO); }
@@ -174,7 +172,6 @@ export function glitchOrb(worldSize) {
     S.mixT = Math.min(1, S.mixT + dt / .4); U.patMix.value = 1 - (S.mixT < .5 ? 2 * S.mixT ** 2 : 1 - 2 * (1 - S.mixT) ** 2);
     S.ampT = Math.min(1, S.ampT + dt / .45);
 
-    // blink, and the eye: on you (or your cursor); while it works with nobody about, it wanders
     if ((S.nextBlink -= dt) <= 0) { S.blinkT = 0; S.nextBlink = 2.6 + Math.random() * 3.6; }
     if (S.blinkT >= 0) { const b = (S.blinkT += dt); S.lid = b < .07 ? 1 - .92 * (b / .07) ** 2 : b < .18 ? .08 + .92 * (1 - (1 - (b - .07) / .11) ** 2) : (S.blinkT = -1, 1); }
     if ((S.wanderIn -= dt) <= 0) { S.wanderIn = 1.1; const a = Math.random() * 6.283, d = 22 * (.3 + .7 * Math.random()); S.wander.set(Math.cos(a) * d, Math.sin(a) * d); }
@@ -184,7 +181,6 @@ export function glitchOrb(worldSize) {
       : target ? new THREE.Vector2(target.x * 25, -target.y * 25) : S.wander;
     S.eye.lerp(want, 1 - Math.pow(.9, dt * 60));
 
-    // its voice: the beep envelope drives the pings, the glow and the rings
     let env = 0; for (const b of S.beeps) { const u = (performance.now() / 1000 - b.t) / b.d; if (u > 0 && u < 1) env = Math.max(env, Math.sin(Math.PI * u)); }
     if (env > .5 && S.voice <= .5) ping();
     S.voice += (env - S.voice) * (1 - Math.exp(-dt / .09));
@@ -211,7 +207,6 @@ export function glitchOrb(worldSize) {
     U.eyeGlow.value = (.62 + .3 * S.voice) * (.2 + .8 * S.lid);
     U.aa.value = Math.max(.25, ITEM / Math.max(1, pxPerItem));
 
-    // its body moves the way glitch's does: breathe, orbit, wobble, bounce
     S.phase += dt; const d = MOTION[S.motion] || 4, s = swing((S.phase % d) / d), a = S.ampT;
     const m = { x:0, y:0, rot:0, k:1 };
     if (S.motion === 'breathe') m.k = 1 + .15 * s * a;
@@ -221,8 +216,8 @@ export function glitchOrb(worldSize) {
     return { x:(m.x + S.eye.x * .2) / ITEM * side, y:-(m.y + S.eye.y * .2) / ITEM * side, rot:-m.rot, k:m.k };
   }
 
-  // Beep Jev's syllable (glitch's libexec/cue is the same synth, in Python)
-  function beep(ac, out) {          // no audio context: the orb still mouths the beeps
+  // Beep Jev's syllable; same synth as glitch's libexec/cue
+  function beep(ac, out) {
     const r = HELLO, n = 2 + Math.floor(Math.random() * 2), stepS = 1 / Math.max(2, r.rate);
     const now = () => ac ? ac.currentTime : performance.now() / 1000;
     let t = now() + .03;
