@@ -7,4 +7,5 @@ await build({ entryPoints:['scene.js'], bundle:true, minify:true, format:'esm', 
 cpSync('node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm', 'dist/draco/draco_decoder.wasm');
 cpSync('node_modules/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js', 'dist/draco/draco_wasm_wrapper.js');
 for (const f of readdirSync('.')) if (/\.(glb|webp|png|jpg|pdf|ico|svg)$/.test(f)) cpSync(f, `dist/${f}`);
+cpSync('resume', 'dist/resume', { recursive:true });
 writeFileSync('dist/index.html', readFileSync('index.html', 'utf8').replace(/<script type="importmap">.*?<\/script>\n?/s, ''));

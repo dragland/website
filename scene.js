@@ -997,7 +997,7 @@ await loaded(.84);
 {
   const tex = await ASSET.resume; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   const g = new THREE.Group();
-  const paper = new THREE.Mesh(new THREE.BoxGeometry(.21, .0008, .297), [M.paper, M.paper, new THREE.MeshStandardMaterial({ map:tex, roughness:.95 }), M.paper, M.paper, M.paper]);
+  const paper = new THREE.Mesh(new THREE.BoxGeometry(.2159, .0008, .2794), [M.paper, M.paper, new THREE.MeshStandardMaterial({ map:tex, roughness:.95 }), M.paper, M.paper, M.paper]);
   paper.position.y = .0005; g.add(paper);
   g.position.set(-.2, DESK_Y, -.12); g.rotation.y = .16;
   addProp({ id:'resume', group:g, kind:'resume', tagKey:'tagResume', anchorY:.02, tagX:.05, tagZ:.1, noLift:true });
