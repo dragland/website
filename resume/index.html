@@ -3,7 +3,14 @@
 <meta charset="utf-8">
 <title>Davy Ragland · resume</title>
 <link rel="canonical" href="https://davy.computer/resume.pdf">
-<script>location.replace('/resume.pdf')</script>
-<meta http-equiv="refresh" content="0; url=/resume.pdf">
+<noscript><meta http-equiv="refresh" content="0; url=/resume.pdf"></noscript>
 <a href="/resume.pdf">resume.pdf</a>
+<script>
+// Some browsers keep this page in history, so Back lands here again: forward once, then step back past it.
+addEventListener('pageshow', () => {
+  if (history.state === 'forwarded') return history.back();
+  history.replaceState('forwarded', '');
+  location.replace('/resume.pdf');
+});
+</script>
 </html>
