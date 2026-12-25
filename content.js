@@ -6,6 +6,8 @@ export const PROJECTS = [
     zh:{ tag:'住在我 Omarchy 电脑里的语音伙伴', d:'魔法科幻光球，也就是乌托邦式的未来许诺给我们的那台飞船电脑（按键说话的智能体 + Omarchy + Tailscale）' } },
   { id:'ganbei', name:'Ganbei', live:'https://ganbei.davy.computer', src:`${GH}/ganbei`,
     en:{ tag:'we must pace the frontier' }, zh:{ name:'干杯', tag:'我们必须给前沿配速' } },
+  { id:'snowcrash', name:'Snow Crash', live:'https://snowcrash.davy.computer', src:`${GH}/snowcrash`,
+    en:{ tag:'virus, drug, or religion · what’s the difference?' }, zh:{ name:'雪崩', tag:'病毒、毒品，还是宗教 · 有什么区别？' } },
   { id:'framerate', name:'Frame Rate', live:'https://framerate.davy.computer', src:`${GH}/frame-rate`,
     en:{ tag:'only way we can converge on our movie night film' }, zh:{ name:'帧率', tag:'只有这样，我们才能对电影之夜看哪部片达成一致' } },
   { id:'mandopop', name:'mandopop', src:`${GH}/mandopop`, img:'https://raw.githubusercontent.com/dragland/mandopop/main/docs/example.png',

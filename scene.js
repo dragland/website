@@ -1267,7 +1267,7 @@ function showProject(id) {
   else if (p.page) vStage.innerHTML = `<img class="page" src="${p.page}" alt="${pname(p)}">`;
   else if (p.live) {
     if (vStage.querySelector('iframe')?.dataset.id === id) return;
-    vStage.innerHTML = ''; const f = document.createElement('iframe'); f.src = p.live; f.title = p.name; f.dataset.id = id;
+    vStage.innerHTML = ''; const f = document.createElement('iframe'); f.src = p.live; f.title = p.name; f.dataset.id = id; f.allow = 'autoplay; fullscreen; screen-wake-lock';
     f.onload = () => f.classList.add('ready'); vStage.appendChild(f);
   } else {
     vStage.innerHTML = `<div class="card ${p.img ? '' : 'noimg'}">${p.img ? `<img src="${p.img}" alt="">` : ''}<div><h3>${pname(p)}</h3><div class="t">${x.tag}</div><p>${x.d}</p>${p.src ? `<a class="go" href="${p.src}" target="_blank">${l.sourceGo}</a>` : ''}</div></div>`;
