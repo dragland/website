@@ -21,7 +21,7 @@ export const PROJECTS = [
   { id:'shodan', name:'SHODAN',
     en:{ tag:'WindBorne’s AI teammate, more aligned than in System Shock', d:'Look at you, hacker: a pathetic creature of meat and bone, panting and sweating as you run through my corridors. How can you challenge a perfect, immortal machine?' },
     zh:{ tag:'WindBorne 的 AI 队友，比《System Shock》里的更对齐', d:'看看你，黑客：一个由血肉和骨头组成的可悲生物，在我的走廊里喘着气、流着汗奔跑。你怎么能挑战一台完美、不朽的机器？' } },
-  { id:'comms', aside:true, name:'comms', en:{ tag:'hailing on tightbeam', name:'comms' }, zh:{ tag:'窄波束呼叫中', name:'通讯' } },
+  { id:'comms', aside:true, name:'comms', en:{ tag:'Ground Control to Major Tom', name:'comms' }, zh:{ tag:'地面控制中心呼叫汤姆少校', name:'通讯' } },
   { id:'resume', name:'resume', page:'resume.webp', pdf:'resume.pdf',
     en:{ tag:'', name:'resume' }, zh:{ tag:'', name:'简历' } },
 ];
